@@ -1,63 +1,75 @@
 import { get } from "svelte/store"
 import type { MatchResult } from "../../../types/ai/Ai"
 import { keysToID } from "../../components/helpers/array"
-import { drawerTabsData, scriptures } from "../../stores"
+import { ai, drawerTabsData, scriptures } from "../../stores"
 import { getShortBibleName } from "../../components/drawer/bible/scripture"
-import { similarity } from "../../converters/txt"
 
 interface Candidate {
     id: string
     name: string
     alias: string
-    normalized: string
     isShort: boolean
 }
 
-export async function detectBibleVersion(textChunk: string, isCancelled?: () => boolean): Promise<MatchResult | null> {
-    if (!textChunk || isCancelled?.()) return null
+const VERSION_CONTEXT_CUE_RE = /\b(?:version|translation|edition|bible|switch\s+to|change\s+to|give\s+(?:me|us)(?:\s+(?:that|it))?(?:\s+in)?|show\s+(?:me|us)(?:\s+(?:that|it))?(?:\s+in)?|use\s+(?:the\s+)?|read\s+(?:from|in)\s+(?:the\s+)?|pull\s+up\s+(?:in\s+)?|open\s+(?:in\s+)?|from\s+the|in\s+the)\b/i
 
-    const scripturesList = keysToID(get(scriptures)).filter((a) => !a.api && !a.collection)
+function stripParenthesizedHashId(raw: string): string {
+    return raw.replace(/\s*\([a-f0-9]{6,}\)\s*$/i, "").trim()
+}
+
+export function detectBibleVersionSync(textChunk: string, scripturesMap?: Record<string, any>, activeOverrideId?: string): MatchResult | null {
+    if (!textChunk) return null
+
+    const storeScriptures = scripturesMap ?? get(scriptures)
+    const scripturesList = keysToID(storeScriptures).filter((a) => !a.api && !a.collection)
     if (!scripturesList.length) return null
 
-    // 1. Build and sort candidate match list
     const candidates = scripturesList.flatMap(buildCandidates).sort((a, b) => b.alias.length - a.alias.length)
 
-    // Pre-calculate chunk metrics for normalized search
-    const normalizedChunk = normalizeAlphaNum(textChunk)
+    const aiSelectedBible = get(ai)?.bibleId
     const activeSubTab = get(drawerTabsData)?.scripture?.activeSubTab
-    const activeBibleId = (activeSubTab && get(scriptures)[activeSubTab]?.collection?.versions?.[0]) || activeSubTab
+    const activeBibleId =
+        activeOverrideId ||
+        (aiSelectedBible && storeScriptures[aiSelectedBible] ? aiSelectedBible : undefined) ||
+        (activeSubTab && storeScriptures[activeSubTab]?.collection?.versions?.[0]) ||
+        activeSubTab
 
-    // 2. Evaluate candidates against input chunk
     for (const candidate of candidates) {
-        if (isCancelled?.()) return null
-
-        // Check exact regex first, then fall back to fuzzy matching
         const aliasWords = candidate.alias.split(/\s+/).filter(Boolean)
-        const pattern = aliasWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*")
-        const isMatch = new RegExp(`\\b${pattern}\\b`, "i").test(textChunk) || isFuzzyMatch(normalizedChunk, candidate.normalized)
+        const pattern = aliasWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")
+        const match = new RegExp(`\\b${pattern}\\b`, "i").exec(textChunk)
+        if (!match) continue
 
-        if (isMatch) {
-            if (candidate.id === activeBibleId) return null
+        if (candidate.isShort || aliasWords.length < 2) {
+            const start = Math.max(0, match.index - 45)
+            const end = Math.min(textChunk.length, match.index + match[0].length + 35)
+            if (!VERSION_CONTEXT_CUE_RE.test(textChunk.slice(start, end))) continue
+        }
 
-            const scriptureData = get(scriptures)[candidate.id]
-            const displayName = scriptureData?.customName || scriptureData?.name || candidate.name
+        if (candidate.id === activeBibleId) return null
 
-            return {
-                type: "scripture_version",
-                content: displayName,
-                confidence: candidate.isShort ? 85 : 95,
-                scriptureTranslation: candidate.id,
-                scriptureIsNewTranslation: true
-            }
+        const scriptureData = storeScriptures[candidate.id]
+        const rawDisplay = scriptureData?.customName || scriptureData?.name || candidate.name
+        const displayName = stripParenthesizedHashId(rawDisplay) || rawDisplay
+
+        return {
+            type: "scripture_version",
+            content: displayName,
+            confidence: candidate.isShort ? 85 : 95,
+            scriptureTranslation: candidate.id,
+            scriptureIsNewTranslation: true
         }
     }
 
     return null
 }
 
-/// HELPERS ///
+export async function detectBibleVersion(textChunk: string, isCancelled?: () => boolean): Promise<MatchResult | null> {
+    if (!textChunk || isCancelled?.()) return null
+    return detectBibleVersionSync(textChunk)
+}
 
-const normalizeAlphaNum = (str: string) => str.toLowerCase().replace(/[^a-z0-9]/g, "")
+/// HELPERS ///
 
 const splitCompound = (str: string): string =>
     str
@@ -72,35 +84,50 @@ function buildCandidates(scripture: any): Candidate[] {
 
     const addAlias = (alias?: string, isShort = false) => {
         if (!alias) return
-        const clean = alias.trim()
+        const clean = stripParenthesizedHashId(alias).trim()
         const key = clean.toLowerCase()
         if (clean.length < 2 || addedAliases.has(key)) return
 
         addedAliases.add(key)
         candidates.push({
             id: scripture.id,
-            name: scripture.customName || scripture.name,
+            name: stripParenthesizedHashId(scripture.customName || scripture.name || ""),
             alias: clean,
-            normalized: normalizeAlphaNum(clean),
             isShort
         })
     }
 
-    const rawNames = [scripture.name, scripture.customName, scripture.id].filter(Boolean) as string[]
+    // Never index raw internal hash IDs (`scripture.id` like "487340871a1") as spoken words
+    const rawNames = [scripture.name, scripture.customName].filter(Boolean) as string[]
 
     for (const raw of rawNames) {
-        addAlias(raw)
+        const cleanedRaw = stripParenthesizedHashId(raw)
+        addAlias(cleanedRaw)
 
-        const spaced = splitCompound(raw)
-        if (spaced !== raw) addAlias(spaced)
+        const withoutTrailingParen = cleanedRaw.replace(/\s*\([^)]+\)\s*$/, "").trim()
+        if (withoutTrailingParen && withoutTrailingParen !== cleanedRaw) addAlias(withoutTrailingParen)
 
-        for (const name of [raw, spaced]) {
+        const withoutVersionSuffix = (withoutTrailingParen || cleanedRaw)
+            .replace(/\s+(?:version|translation|edition|bible)\s*$/i, "")
+            .trim()
+        if (withoutVersionSuffix && withoutVersionSuffix.split(/\s+/).length >= 2) {
+            addAlias(withoutVersionSuffix, false)
+        }
+
+        const spaced = splitCompound(cleanedRaw)
+        if (spaced !== cleanedRaw) {
+            addAlias(spaced)
+            const spacedNoSuffix = spaced.replace(/\s*\([^)]+\)\s*$/, "").replace(/\s+(?:version|translation|edition|bible)\s*$/i, "").trim()
+            if (spacedNoSuffix && spacedNoSuffix.split(/\s+/).length >= 2) addAlias(spacedNoSuffix, false)
+        }
+
+        for (const name of [cleanedRaw, spaced]) {
             const shortName = getShortBibleName(name)
             if (shortName && shortName.length >= 2) addAlias(shortName, true)
         }
 
-        const parenMatch = raw.match(/\(([^)]+)\)/)?.[1]?.trim()
-        if (parenMatch && parenMatch.length >= 2) {
+        const parenMatch = cleanedRaw.match(/\(([^)]+)\)/)?.[1]?.trim()
+        if (parenMatch && parenMatch.length >= 2 && !/^[a-f0-9]{6,}$/i.test(parenMatch)) {
             addAlias(parenMatch, parenMatch.length <= 5)
             const shortInside = getShortBibleName(parenMatch)
             if (shortInside && shortInside.length >= 2) addAlias(shortInside, true)
@@ -108,19 +135,4 @@ function buildCandidates(scripture: any): Candidate[] {
     }
 
     return candidates
-}
-
-function isFuzzyMatch(text: string, candidate: string, threshold = 0.82): boolean {
-    if (candidate.length < 4) return false
-
-    // Exact match check first
-    if (text.includes(candidate)) return true
-
-    // Compare similarity across candidate-sized chunks
-    for (let i = 0; i <= text.length - candidate.length; i++) {
-        const slice = text.slice(i, i + candidate.length)
-        if (similarity(slice, candidate) >= threshold) return true
-    }
-
-    return false
 }

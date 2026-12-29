@@ -32,10 +32,16 @@ interface LLMRequestOptions {
 }
 
 let llmManager: LLMManager | null = null
+let localBrainUnavailable = false
+
+export function resetLocalBrainAvailability() {
+    localBrainUnavailable = false
+}
 
 export function getLLMManager(): LLMManager | null {
     const { provider = "none", model = "" } = get(ai).llm || {}
     if (provider === "none") return null
+    if (provider === "local_llama" && localBrainUnavailable) return null
 
     if (llmManager && (llmManager.providerId !== provider || llmManager.model !== model)) {
         llmManager.stop()
@@ -72,7 +78,17 @@ export class LLMManager {
             const response = await requestMain(Main.AI_LLM_COMPLETE, data, undefined, 60000)
 
             if (response?.error || !response?.text) {
-                if (response?.error) console.error("LLM error:", response.error)
+                if (response?.error) {
+                    const isMissingLocalBrain = this.providerId === "local_llama" && /not installed yet|no local gguf|missing/i.test(response.error)
+                    if (isMissingLocalBrain) {
+                        if (!localBrainUnavailable) {
+                            localBrainUnavailable = true
+                            console.info("[Brain] Local Tiny Brain not installed yet — using fast deterministic notes & detection.")
+                        }
+                    } else {
+                        console.error("LLM error:", response.error)
+                    }
+                }
                 return null
             }
 
@@ -93,11 +109,11 @@ export class LLMManager {
 
     // --- STT Match Detection ---
 
-    private readonly MIN_NEW_WORDS = 15
+    private readonly MIN_NEW_WORDS = 12
     private accumulatedNewWords = 0
     private requestInProgress: boolean = false
-    async detectMatch(chunk: { chunkWithOverlap: string; newWordsCount: number }): Promise<MatchResult | null> {
-        const { chunkWithOverlap, newWordsCount } = chunk
+    async detectMatch(chunk: { chunkWithOverlap: string; newWordsCount: number; currentlyOutputted?: string }): Promise<MatchResult | null> {
+        const { chunkWithOverlap, newWordsCount, currentlyOutputted } = chunk
         if (!chunkWithOverlap) return null
 
         this.accumulatedNewWords += newWordsCount
@@ -107,10 +123,14 @@ export class LLMManager {
         this.accumulatedNewWords = 0
         this.requestInProgress = true
 
+        const promptText = currentlyOutputted
+            ? `[Currently projected scripture: ${currentlyOutputted}]\n${chunkWithOverlap}`
+            : chunkWithOverlap
+
         const result = await this.request<MatchResult>({
             systemPrompt: STT_CONTROLLER_PROMPT,
             jsonSchema: STT_CONTROLLER_SCHEMA,
-            prompt: chunkWithOverlap
+            prompt: promptText
         })
 
         this.requestInProgress = false

@@ -13,7 +13,8 @@ export interface AiDownloadOptions {
 }
 
 const PROGRESS_INTERVAL = 200
-const MAX_ATTEMPTS = 3
+const MAX_ATTEMPTS = 5
+const STALL_TIMEOUT_MS = 25_000
 
 export class DownloadManager {
     key: string
@@ -62,51 +63,111 @@ export class DownloadManager {
 
         try {
             for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-                const resumeAt = attempt > 1 && fs.existsSync(partPath) ? (await fs.promises.stat(partPath)).size : 0
-
-                const response = await net.fetch(url, {
-                    signal: controller.signal,
-                    headers: resumeAt > 0 ? { Range: `bytes=${resumeAt}-` } : {}
-                })
-
-                if (response.status === 416 && resumeAt > 0) {
-                    this.safeUnlink(partPath)
-                    if (attempt >= MAX_ATTEMPTS) throw new Error(`Download failed (416): ${url}`)
-                    continue
+                if (attempt > 1) {
+                    await new Promise<void>((resolve, reject) => {
+                        if (controller.signal.aborted) {
+                            reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" }))
+                            return
+                        }
+                        const timer = setTimeout(() => {
+                            controller.signal.removeEventListener("abort", onAbort)
+                            resolve()
+                        }, Math.min(4000, 1200 * (attempt - 1)))
+                        const onAbort = () => {
+                            clearTimeout(timer)
+                            reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" }))
+                        }
+                        controller.signal.addEventListener("abort", onAbort, { once: true })
+                    })
                 }
 
-                if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}): ${url}`)
+                let resumeAt = attempt > 1 && fs.existsSync(partPath) ? (await fs.promises.stat(partPath)).size : 0
+                if (options.totalBytes && resumeAt >= options.totalBytes) {
+                    this.safeUnlink(partPath)
+                    resumeAt = 0
+                }
 
-                const resumed = resumeAt > 0 && response.status === 206
-                const remainingBytes = Number(response.headers.get("content-length")) || 0
-                if (!totalBytes || !resumed) totalBytes = resumed ? resumeAt + remainingBytes : remainingBytes
+                const attemptController = new AbortController()
+                const onParentAbort = () => attemptController.abort()
+                if (controller.signal.aborted) throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" })
+                controller.signal.addEventListener("abort", onParentAbort, { once: true })
 
-                let downloadedBytes = resumed ? resumeAt : 0
-                let lastProgressAt = 0
-
-                const body = Readable.fromWeb(response.body as any)
-                body.on("data", (chunk: Buffer) => {
-                    downloadedBytes += chunk.length
-                    if (options.onProgress) {
-                        options.onProgress(downloadedBytes, totalBytes)
-                    } else if (Date.now() - lastProgressAt >= PROGRESS_INTERVAL) {
-                        lastProgressAt = Date.now()
-                        this.sendProgress(downloadedBytes, totalBytes, "downloading")
-                    }
-                })
+                let stalled = false
+                let stallTimer: NodeJS.Timeout | null = null
+                const resetStallTimer = () => {
+                    if (stallTimer) clearTimeout(stallTimer)
+                    stallTimer = setTimeout(() => {
+                        stalled = true
+                        attemptController.abort()
+                    }, STALL_TIMEOUT_MS)
+                }
 
                 try {
-                    await pipeline(body, fs.createWriteStream(partPath, { flags: resumed ? "a" : "w" }))
-                    if (totalBytes > 0 && downloadedBytes !== totalBytes) {
-                        throw new Error(`Download incomplete: got ${downloadedBytes} of ${totalBytes} bytes`)
-                    }
-                } catch (err) {
-                    if (this.isAbortError(err) || attempt >= MAX_ATTEMPTS) throw err
-                    continue
-                }
+                    resetStallTimer()
+                    const response = await net.fetch(url, {
+                        signal: attemptController.signal,
+                        headers: resumeAt > 0 ? { Range: `bytes=${resumeAt}-` } : {}
+                    })
 
-                await fs.promises.rename(partPath, destPath)
-                return
+                    if (response.status === 416 && resumeAt > 0) {
+                        this.safeUnlink(partPath)
+                        if (attempt >= MAX_ATTEMPTS) throw new Error(`Download failed (416): ${url}`)
+                        continue
+                    }
+
+                    if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}): ${url}`)
+
+                    const contentEncoding = (response.headers.get("content-encoding") || "").trim().toLowerCase()
+                    const isEncoded = Boolean(contentEncoding && contentEncoding !== "identity")
+                    const resumed = !isEncoded && resumeAt > 0 && response.status === 206
+                    const headerLength = Number(response.headers.get("content-length")) || 0
+                    const remainingBytes = isEncoded ? 0 : headerLength
+                    const expectedTotal = options.totalBytes || (resumed ? (remainingBytes ? resumeAt + remainingBytes : 0) : remainingBytes)
+                    if (!totalBytes || !resumed) totalBytes = expectedTotal
+
+                    let downloadedBytes = resumed ? resumeAt : 0
+                    let lastProgressAt = 0
+
+                    if (options.onProgress) {
+                        options.onProgress(downloadedBytes, totalBytes)
+                    } else {
+                        this.sendProgress(downloadedBytes, totalBytes, "downloading")
+                    }
+
+                    resetStallTimer()
+                    const body = Readable.fromWeb(response.body as any)
+                    body.on("data", (chunk: Buffer) => {
+                        resetStallTimer()
+                        downloadedBytes += chunk.length
+                        const now = Date.now()
+                        if (now - lastProgressAt >= PROGRESS_INTERVAL || (totalBytes > 0 && downloadedBytes >= totalBytes)) {
+                            lastProgressAt = now
+                            if (options.onProgress) {
+                                options.onProgress(downloadedBytes, totalBytes)
+                            } else {
+                                this.sendProgress(downloadedBytes, totalBytes, "downloading")
+                            }
+                        }
+                    })
+
+                    await pipeline(body, fs.createWriteStream(partPath, { flags: resumed ? "a" : "w" }))
+                    if (!isEncoded && remainingBytes > 0 && downloadedBytes < (resumed ? resumeAt + remainingBytes : remainingBytes)) {
+                        throw new Error(`Download incomplete: got ${downloadedBytes} bytes`)
+                    }
+
+                    await fs.promises.rename(partPath, destPath)
+                    return
+                } catch (err) {
+                    if (controller.signal.aborted) throw err
+                    if (!stalled && this.isAbortError(err)) throw err
+                    if (attempt >= MAX_ATTEMPTS) {
+                        throw stalled ? new Error(`Download stalled after ${STALL_TIMEOUT_MS / 1000}s without data: ${url}`) : err
+                    }
+                    continue
+                } finally {
+                    if (stallTimer) clearTimeout(stallTimer)
+                    controller.signal.removeEventListener("abort", onParentAbort)
+                }
             }
         } finally {
             this.safeUnlink(partPath)

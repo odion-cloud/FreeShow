@@ -3,7 +3,7 @@
 
 import type { Bible } from "json-bible/lib/Bible"
 import type { ICommonTagsResult } from "music-metadata"
-import { type Writable, writable } from "svelte/store"
+import { get, type Writable, writable } from "svelte/store"
 import type { ContentProviderId } from "../electron/contentProviders/base/types"
 import type { TimecodeMode } from "../electron/timecode/timecode"
 import type { AiFeatureStatus } from "../types/ai/Ai"
@@ -21,7 +21,7 @@ import type { ServerData } from "../types/Socket"
 import type { ActiveStage, StageLayouts } from "../types/Stage"
 import type { BibleCategories, Categories, DrawerTabs, EditMode, PlayerVideos, SettingsTabs, TopViews } from "../types/Tabs"
 import type { AiSuggestion } from "./../types/ai/Ai"
-import type { AiSettings } from "./../types/ai/AiSettings"
+import type { AiSettings, AudioHealthMetrics } from "./../types/ai/AiSettings"
 import type { Outputs, RtmpStatus, StreamStats, SyncedOutputs } from "./../types/Output"
 import type { DrawerTabIds } from "./../types/Tabs"
 import type { AudioData } from "./audio/audioPlayer"
@@ -104,6 +104,33 @@ export const activeAudioEffects: Writable<string> = writable("")
 export const openedInteractionId: Writable<string> = writable("")
 export const activeInteractions: Writable<string[]> = writable([])
 export const openedMediaFolders: Writable<{ [key: string]: any }> = writable({})
+
+export const aiSettings: Writable<{ enabled: boolean; autoScripture: boolean; autoNotes: boolean; autoAdvance: boolean; autoTranslate: boolean; autoProject: boolean; showOrb: boolean; instructions: string; verseDisplayMode: "auto" | "manual"; language: string; voiceModel: string; aiModel: string; aiApiKey: string }> = writable({
+    enabled: true,
+    autoScripture: true,
+    autoNotes: true,
+    autoAdvance: false,
+    autoTranslate: false,
+    autoProject: false,
+    showOrb: true,
+    instructions: "",
+    verseDisplayMode: "auto",
+    language: "en",
+    voiceModel: "zipformer",
+    aiModel: "gpt-4o",
+    aiApiKey: ""
+})
+
+export const aiListening = writable(false)
+export const aiTranscripts: Writable<{ final: string[]; partial: string }> = writable({ final: [], partial: "" })
+export const aiOrbVisiblity = writable(false)
+
+// Queue for incoming Python commands (e.g. "show_scripture")
+export const aiCommandQueue = writable<any[]>([])
+
+// VAD state from the Python server — drives Orb/Sidebar animations
+// "listening" = silence/idle, "speaking" = speech detected, "processing" = decoding
+export const vadState = writable<"listening" | "speaking" | "processing">("listening")
 
 // TAGS
 export const activeTagFilter: Writable<string[]> = writable([])
@@ -220,13 +247,80 @@ export const statusIndicator: Writable<string> = writable("")
 export type SlideHighlight = { indexes: number[]; color?: string; icon?: string } | null
 export const slideDeleteHighlight: Writable<SlideHighlight> = writable(null)
 
+export type AiLogEntry = {
+    id: string
+    timestamp: string
+    level: "info" | "warn" | "error"
+    source: "stt" | "brain" | "scripture" | "system"
+    message: string
+}
+
 // AI
-export const aiSttStatus: Writable<{ state: "inactive" | "listening" | "stopped" | "error"; message?: string }> = writable({ state: "inactive" })
+export type SummaryNoteVerseQuote = {
+    ref: string
+    text: string
+}
+export type SummaryNoteSection = {
+    id: string
+    heading: string
+    subheading?: string
+    paragraphs: string[]
+    bullets?: string[]
+    scriptures?: string[]
+    verseQuotes?: SummaryNoteVerseQuote[]
+}
+export type SummaryNoteDocument = {
+    title: string
+    subtitle?: string
+    seriesFocus?: string
+    anchorScripture?: string
+    closingDeclaration?: string
+    updatedAt: number
+    sourceWords: number
+    mode: "llm" | "local"
+    sections: SummaryNoteSection[]
+    points?: Array<{ text: string; scriptures?: string[] }>
+    suggestedScriptures?: string[]
+}
+
+export const aiSttStatus: Writable<{
+    state: "inactive" | "starting" | "listening" | "paused" | "stopped" | "error"
+    message?: string
+    vadState?: "listening" | "speaking" | "processing"
+    scene?: "speech" | "music_mixed" | "worship" | "crowd_reaction" | "prayer"
+    sceneSubLabel?: string
+    aecMode?: "all" | "browser" | "off" | "unknown"
+    audioHealth?: AudioHealthMetrics
+}> = writable({ state: "inactive" })
+export const aiScene: Writable<"speech" | "music_mixed" | "worship" | "crowd_reaction" | "prayer"> = writable("speech")
+export const aiSceneMeta: Writable<{ subLabel: string; crowdCount: number; speakerMatch?: number; changedAt: number }> = writable({
+    subLabel: "",
+    crowdCount: 0,
+    changedAt: 0
+})
+export const summaryNote: Writable<SummaryNoteDocument | null> = writable(null)
+export const aiActivityLog: Writable<AiLogEntry[]> = writable([])
+export function addAiActivityLog(level: AiLogEntry["level"], source: AiLogEntry["source"], message: string) {
+    const now = new Date()
+    const timestamp = now.toTimeString().slice(0, 8)
+    const id = `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`
+    const maxItemsSetting = get(ai)?.autoFlush?.activityMaxItems
+    const maxItems = typeof maxItemsSetting === "number" ? (maxItemsSetting <= 0 ? 250 : maxItemsSetting) : 80
+    aiActivityLog.update((entries) => [{ id, timestamp, level, source, message }, ...entries].slice(0, maxItems))
+}
 export const aiLlmStatus: Writable<AiFeatureStatus> = writable({ state: "stopped" })
 export const aiSuggestions: Writable<AiSuggestion[]> = writable([])
 export const aiSmartAction: Writable<AiSuggestion | null> = writable(null)
-export const sttTranscript: Writable<{ finalized: string; unprocessed: string }> = writable({ finalized: "", unprocessed: "" })
+export const aiCanRevertAutoPlay: Writable<boolean> = writable(false)
+export const aiLastProjectedRef: Writable<string> = writable("")
+export const sttTranscript: Writable<{ finalized: string; unprocessed: string; lockedPrefix?: string }> = writable({ finalized: "", unprocessed: "", lockedPrefix: "" })
 export const sttTempDisabled: Writable<boolean> = writable(false)
+export const smartModuleState: Writable<{ checked: boolean; installed: boolean; running: boolean; version: string }> = writable({
+    checked: false,
+    installed: false,
+    running: false,
+    version: ""
+})
 
 // ----- SAVED VARIABLES -----
 

@@ -5,17 +5,27 @@ import type { Item, Overlay, Slide } from "../../../types/Show"
 import { history } from "../../components/helpers/history"
 import { getLayoutRef } from "../../components/helpers/show"
 import { getStyles, removeText } from "../../components/helpers/style"
-import { activeEdit, activeShow, overlays, refreshEditSlide, showsCache, templates } from "../../stores"
+import { ShowObj } from "../../classes/Show"
+import { activeEdit, activeShow, ai, categories, overlays, projects, refreshEditSlide, showsCache, templates } from "../../stores"
 import { newToast } from "../../utils/common"
 import { translateText } from "../../utils/language"
 import { send } from "../../utils/request"
 
 export interface FreeShowAction {
-    type: "APPLY_TO_SLIDE" | "CREATE_SLIDE" | "CREATE_TEMPLATE" | "CREATE_OVERLAY" | "CREATE_OUTPUT"
+    type: "APPLY_TO_SLIDE" | "CREATE_SLIDE" | "CREATE_TEMPLATE" | "CREATE_OVERLAY" | "CREATE_OUTPUT" | "CREATE_CATEGORY" | "CREATE_PROJECT" | "CREATE_SHOW"
     data: {
         name?: string
         color?: string | null
         category?: string
+        icon?: string
+        parentFolderId?: string
+        projectId?: string
+        navigate?: boolean
+        slides?: Array<{
+            group?: string
+            color?: string
+            lines?: string[]
+        }>
         items?: Array<{
             type?: string
             style: string
@@ -38,11 +48,131 @@ export const chatActionLabels: Record<string, string> = {
     CREATE_SLIDE: "new.slide",
     CREATE_TEMPLATE: "new.template",
     CREATE_OVERLAY: "new.overlay",
-    CREATE_OUTPUT: "settings.new_output"
+    CREATE_OUTPUT: "settings.new_output",
+    CREATE_CATEGORY: "new.category",
+    CREATE_PROJECT: "new.project",
+    CREATE_SHOW: "new.show"
 }
 
 export class ChatAction {
-    static handle(action: FreeShowAction | undefined) {
+    private static activeSermonShowId: string | null = null
+    private static activeSermonSlideKeys = new Set<string>()
+
+    static resetLiveSermonShow() {
+        this.activeSermonShowId = null
+        this.activeSermonSlideKeys.clear()
+    }
+
+    /**
+     * Creates or appends live Sermon Point slides into a dedicated "Sermon Notes" category Show
+     * headlessly (no activePage / activeShow navigation change).
+     */
+    static upsertLiveSermonPointsShow(showTitle: string, points: Array<{ text: string; scriptures?: string[] }>): string | null {
+        const cleanPoints = (points || [])
+            .map((p) => ({ text: (p?.text || "").trim(), scriptures: (p?.scriptures || []).filter(Boolean) }))
+            .filter((p) => p.text.length >= 6)
+        if (!cleanPoints.length) return null
+
+        const cleanName = (showTitle || "Sermon Study Notes").replace(/^Study Notes:\s*/i, "").trim().slice(0, 60) || "Sermon Study Notes"
+        const cache = get(showsCache)
+        const existingShow =
+            (this.activeSermonShowId && cache[this.activeSermonShowId] ? { id: this.activeSermonShowId, show: cache[this.activeSermonShowId] } : null) ||
+            (() => {
+                const catMap = get(categories)
+                const catId = Object.keys(catMap).find((id) => catMap[id]?.name?.toLowerCase() === "sermon notes")
+                if (!catId) return null
+                const foundId = Object.keys(cache).find((sid) => cache[sid]?.category === catId && cache[sid]?.name?.toLowerCase() === cleanName.toLowerCase())
+                return foundId ? { id: foundId, show: cache[foundId] } : null
+            })()
+
+        if (!existingShow) {
+            const uniqueInitial: typeof cleanPoints = []
+            for (const p of cleanPoints) {
+                const key = p.text.toLowerCase()
+                if (this.activeSermonSlideKeys.has(key)) continue
+                this.activeSermonSlideKeys.add(key)
+                uniqueInitial.push(p)
+            }
+            if (!uniqueInitial.length) return null
+
+            const createdId = this.handle({
+                type: "CREATE_SHOW",
+                data: {
+                    name: cleanName,
+                    category: "Sermon Notes",
+                    navigate: false,
+                    slides: uniqueInitial.map((p, idx) => ({
+                        group: p.scriptures?.length ? `Point ${idx + 1} (${p.scriptures[0]})` : `Point ${idx + 1}`,
+                        lines: p.scriptures?.length ? [p.text, p.scriptures.join(" • ")] : [p.text]
+                    }))
+                }
+            })
+            if (typeof createdId === "string" && createdId) {
+                this.activeSermonShowId = createdId
+                return createdId
+            }
+            return null
+        }
+
+        const existingTexts = new Set<string>(this.activeSermonSlideKeys)
+        for (const slide of Object.values(existingShow.show.slides || {})) {
+            const firstLine = (slide?.items?.[0]?.lines?.[0]?.text?.[0]?.value || "").trim().toLowerCase()
+            if (firstLine) existingTexts.add(firstLine)
+        }
+
+        const pendingPoints = cleanPoints.filter((p) => !existingTexts.has(p.text.toLowerCase()))
+        if (!pendingPoints.length) return existingShow.id
+
+        const baseCount = Object.keys(existingShow.show.slides || {}).length
+        showsCache.update((all) => {
+            const target = all[existingShow.id]
+            if (!target) return all
+            if (!target.slides) target.slides = {}
+            const activeLayoutId = target.settings?.activeLayout || Object.keys(target.layouts || {})[0]
+
+            pendingPoints.forEach((p, idx) => {
+                const key = p.text.toLowerCase()
+                if (this.activeSermonSlideKeys.has(key)) return
+                this.activeSermonSlideKeys.add(key)
+
+                const slideId = uid()
+                const lines = (p.scriptures?.length ? [p.text, p.scriptures.join(" • ")] : [p.text]).map((line, lineIdx) => ({
+                    align: "text-align: center;",
+                    text: [
+                        {
+                            value: line,
+                            style:
+                                lineIdx === 0
+                                    ? "font-size: 72px; font-weight: bold; color: #ffffff;"
+                                    : "font-size: 46px; font-style: italic; color: #cfd8e3;"
+                        }
+                    ]
+                }))
+                target.slides[slideId] = {
+                    group: p.scriptures?.length ? `Point ${baseCount + idx + 1} (${p.scriptures[0]})` : `Point ${baseCount + idx + 1}`,
+                    color: null,
+                    notes: "",
+                    settings: {},
+                    items: [
+                        {
+                            type: "text",
+                            style: "top: 120px; left: 100px; width: 1720px; height: 840px;",
+                            align: "center",
+                            lines
+                        }
+                    ]
+                }
+                if (activeLayoutId && target.layouts?.[activeLayoutId]?.slides) {
+                    target.layouts[activeLayoutId].slides.push({ id: slideId })
+                }
+            })
+            return all
+        })
+
+        return existingShow.id
+    }
+
+    static handle(action: FreeShowAction | undefined): string | void {
         if (!action) return
 
         console.log("Chat action:", action)
@@ -156,6 +286,121 @@ export class ChatAction {
             refreshEditSlide.set(true)
             newToast(translateText("new.slide"))
             return
+        }
+
+        const shouldNavigate = action.data?.navigate ?? get(ai)?.navigateOnShowCreate === true
+        const targetPage = shouldNavigate ? "show" : "none"
+
+        if (action.type === "CREATE_CATEGORY") {
+            const catName = (action.data?.name || "AI Shows").trim()
+            const existingId = Object.keys(get(categories)).find((id) => get(categories)[id]?.name?.toLowerCase() === catName.toLowerCase())
+            if (existingId) {
+                newToast(`Category "${catName}" ready`)
+                return
+            }
+            const catId = uid()
+            history({
+                id: "UPDATE",
+                newData: { data: { name: catName, icon: action.data?.icon || "folder", ...(action.data?.color ? { color: action.data.color } : {}) } },
+                location: { page: targetPage, id: "category_shows", override: catId }
+            })
+            newToast(`Created category "${catName}"`)
+            return
+        }
+
+        if (action.type === "CREATE_PROJECT") {
+            const projName = (action.data?.name || "New Service Project").trim()
+            const projId = uid()
+            history({
+                id: "UPDATE",
+                newData: {
+                    data: {
+                        name: projName,
+                        parent: action.data?.parentFolderId || "/",
+                        created: Date.now(),
+                        modified: Date.now(),
+                        used: Date.now(),
+                        shows: []
+                    },
+                    open: shouldNavigate
+                },
+                location: { page: targetPage, id: "project", override: projId }
+            })
+            newToast(`Created project "${projName}"`)
+            return
+        }
+
+        if (action.type === "CREATE_SHOW") {
+            const showName = (action.data?.name || "Untitled Show").trim()
+            let categoryId: string | null = null
+            if (action.data?.category) {
+                const catMap = get(categories)
+                const match = Object.keys(catMap).find((id) => catMap[id]?.name?.toLowerCase() === action.data.category!.toLowerCase())
+                if (match) {
+                    categoryId = match
+                } else {
+                    categoryId = uid()
+                    history({
+                        id: "UPDATE",
+                        newData: { data: { name: action.data.category, icon: "folder" } },
+                        location: { page: targetPage, id: "category_shows", override: categoryId }
+                    })
+                }
+            }
+
+            const showId = uid()
+            const layoutId = uid()
+            const showObj = new ShowObj(false, categoryId, layoutId, Date.now(), true)
+            showObj.name = showName
+
+            const slideSpecs = action.data?.slides?.length
+                ? action.data.slides
+                : [{ group: "Main", lines: formattedItems.length ? [] : [showName] }]
+
+            for (let i = 0; i < slideSpecs.length; i++) {
+                const spec = slideSpecs[i]
+                const slideId = uid()
+                const slideItems: Item[] =
+                    i === 0 && formattedItems.length
+                        ? formattedItems
+                        : [
+                              {
+                                  type: "text",
+                                  style: "top: 120px; left: 100px; width: 1720px; height: 840px;",
+                                  align: "center",
+                                  lines: (spec.lines?.length ? spec.lines : [spec.group || showName]).map((line) => ({
+                                      align: "text-align: center;",
+                                      text: [{ value: line, style: "font-size: 80px; font-weight: bold; color: #ffffff;" }]
+                                  }))
+                              }
+                          ]
+                showObj.slides[slideId] = {
+                    group: spec.group || `Slide ${i + 1}`,
+                    color: spec.color || null,
+                    notes: "",
+                    settings: {},
+                    items: slideItems
+                }
+                showObj.layouts[layoutId].slides.push({ id: slideId })
+            }
+
+            let targetProjectId = action.data?.projectId
+            if (!targetProjectId && action.data?.attachToProjectName) {
+                const projMap = get(projects)
+                targetProjectId = Object.keys(projMap).find((id) => projMap[id]?.name?.toLowerCase() === String(action.data.attachToProjectName).toLowerCase())
+            }
+
+            history({
+                id: "UPDATE",
+                newData: {
+                    data: showObj,
+                    open: shouldNavigate,
+                    ...(targetProjectId ? { remember: { project: targetProjectId } } : {})
+                },
+                location: { page: targetPage, id: "show", override: showId }
+            })
+            newToast(`Created show "${showName}"`)
+            return showId
         }
 
         newToast("Action not supported")

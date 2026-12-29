@@ -2,14 +2,18 @@
 // This is the electron entry point
 
 import type { Rectangle } from "electron"
-import { BrowserWindow, Menu, app, ipcMain, powerSaveBlocker, protocol, screen } from "electron"
+import { BrowserWindow, Menu, app, desktopCapturer, ipcMain, powerSaveBlocker, protocol, screen } from "electron"
 import { AUDIO, BLACKMAGIC, CLOUD, EXPORT, MAIN, NDI, OMT, OUTPUT, STARTUP } from "../types/Channels"
 import { Main } from "../types/IPC/Main"
 import type { Dictionary } from "../types/Settings"
+import { registerAiProtocol } from "./ai/setup/aiProtocol"
+import { closeAiRealtimeServer, startAiRealtimeServer } from "./ai/realtimeSocket"
+import { stopLocalLlamaServer } from "./ai/llm/providers/localLlama"
 import { cleanupProtectedCache, registerProtectedProtocol } from "./data/protected"
 import { config, setupStores } from "./data/store"
 import { receiveMain, sendMain } from "./IPC/main"
 import { autoErrorReport } from "./IPC/responsesMain"
+import { SmartModuleManager } from "./ai/setup/SmartModuleManager"
 import { RenderGroups } from "./output/helpers/RenderGroups"
 import { OutputHelper } from "./output/OutputHelper"
 import { callClose, exitApp, saveAndClose } from "./utils/close"
@@ -99,6 +103,16 @@ protocol.registerSchemesAsPrivileged([
             corsEnabled: true,
             stream: true
         }
+    },
+    {
+        scheme: "freeshow-ai",
+        privileges: {
+            standard: true,
+            secure: true,
+            supportFetchAPI: true,
+            corsEnabled: true,
+            stream: true
+        }
     }
 ])
 
@@ -112,8 +126,8 @@ app.on("ready", async () => {
     setTimeout(() => logGpuStatus("t=25s"), 25_000)
     // compares the steady-state GPU regime against the user's intent, notifies on degradation
     scheduleGpuHealthCheck()
-    await startApp()
     requestHeaders()
+    await startApp()
 })
 
 // diagnostic: dump Chromium's GPU feature status (same fields as chrome://gpu) plus GL
@@ -147,6 +161,11 @@ async function startApp() {
     await setupStores()
 
     registerProtectedProtocol()
+    registerAiProtocol()
+    void startAiRealtimeServer()
+    if (SmartModuleManager.isInstalled()) {
+        void SmartModuleManager.start()
+    }
     cleanupProtectedCache().catch((err) => console.error("Protected cache cleanup failed:", err))
 
     if (RECORD_STARTUP_TIME) console.timeEnd("Initial")
@@ -166,6 +185,38 @@ function requestHeaders() {
             details.requestHeaders.Referer = "https://freeshow.app/"
         }
         callback({ requestHeaders: details.requestHeaders })
+    })
+
+    // Enable crossOriginIsolated (SharedArrayBuffer) on local app pages without breaking third-party embeds
+    session.webRequest.onHeadersReceived((details: any, callback: any) => {
+        if (/^http:\/\/(localhost|127\.0\.0\.1):3000(\/|$)/i.test(details.url)) {
+            const headers: Record<string, string[]> = {}
+            for (const [k, v] of Object.entries(details.responseHeaders || {})) {
+                const lower = k.toLowerCase()
+                if (lower === "cross-origin-opener-policy" || lower === "cross-origin-embedder-policy" || lower === "cross-origin-resource-policy") continue
+                headers[k] = v as string[]
+            }
+            headers["Cross-Origin-Opener-Policy"] = ["same-origin"]
+            headers["Cross-Origin-Embedder-Policy"] = ["credentialless"]
+            headers["Cross-Origin-Resource-Policy"] = ["cross-origin"]
+            callback({ responseHeaders: headers })
+            return
+        }
+        callback({ responseHeaders: details.responseHeaders })
+    })
+
+    // Support system/device loopback audio capture via getDisplayMedia when "Record Device Sound" is enabled
+    session.setDisplayMediaRequestHandler((_request: any, callback: (streams: { video?: any; audio?: any }) => void) => {
+        desktopCapturer
+            .getSources({ types: ["screen"] })
+            .then((sources) => {
+                if (!sources.length) {
+                    callback({})
+                    return
+                }
+                callback({ video: sources[0], audio: "loopback" })
+            })
+            .catch(() => callback({}))
     })
 }
 
@@ -391,6 +442,8 @@ process.on("SIGTERM", () => {
 })
 
 function cleanupBeforeQuit() {
+    stopLocalLlamaServer()
+    closeAiRealtimeServer()
     ipcMain.removeAllListeners()
 
     // Remove window listeners and destroy windows if not already destroyed

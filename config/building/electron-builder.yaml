@@ -36,6 +36,8 @@ win:
         - "**/node_modules/macadam/**/*.node"
         - "**/node_modules/libspotifyctl/**/*"
         - "**/node_modules/openmediatransport/**"
+        - "**/node_modules/sherpa-onnx-*/**"
+        - "**/assets/stt-runtime/moonshine/**"
         - "**/assets/bin/aero-peek-helper.exe"
         - "**/assets/bin/hid-input-helper.exe"
     azureSignOptions:
@@ -51,6 +53,8 @@ linux:
         - "**/node_modules/@julusian/jpeg-turbo/prebuilds/**"
         - "**/node_modules/grandiose/**"
         - "**/node_modules/openmediatransport/**"
+        - "**/node_modules/sherpa-onnx-*/**"
+        - "**/assets/stt-runtime/moonshine/**"
         - "**/node_modules/macadam/**/*.node"
         - "**/node_modules/libltc-wrapper/**/*"
     category: AudioVideo
@@ -75,6 +79,8 @@ mac:
     asarUnpack:
         - "**/node_modules/macadam/**/*.node"
         - "**/node_modules/openmediatransport/**"
+        - "**/node_modules/sherpa-onnx-*/**"
+        - "**/assets/stt-runtime/moonshine/**"
     target:
         - target: dmg
           arch:

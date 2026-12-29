@@ -21,6 +21,7 @@ import { importFromClipboard } from "../converters/importHelpers"
 import { addSection } from "../converters/project"
 import { requestMain, sendMain } from "../IPC/main"
 import { changeSlidesView } from "../show/slides"
+import { AiManager } from "../ai/manager/AiManager"
 import { activeDrawerTab, activeEdit, activeFocus, activePage, activePopup, activeProject, activeStage, alertMessage, audioChannelsData, contextActive, drawer, editMode, focusedArea, focusMode, guideActive, media, os, outLocked, outputs, playingVideoState, projects, quickSearchActive, refreshEditSlide, selected, showRecentlyUsedProjects, special, spellcheck, styles, timelineRecordingAction, topContextActive } from "../stores"
 import { audioExtensions, imageExtensions, videoExtensions } from "../values/extensions"
 import { drawerTabs } from "../values/tabs"
@@ -83,7 +84,9 @@ const shiftCtrlKeys = {
 
 const altKeys = {
     // when the caret is inside a list view textbox, EditboxLines splits at the caret instead
-    Enter: () => (get(activePage) === "show" && !document.activeElement?.closest(".quickEdit") ? menuClick("cut_in_half", true, null, null, null, get(selected)) : null)
+    Enter: () => (get(activePage) === "show" && !document.activeElement?.closest(".quickEdit") ? menuClick("cut_in_half", true, null, null, null, get(selected)) : null),
+    z: () => (!isTypingTarget(document.activeElement) ? AiManager.revertLastAutoPlay() : null),
+    Z: () => (!isTypingTarget(document.activeElement) ? AiManager.revertLastAutoPlay() : null)
 }
 
 export const disablePopupClose = ["initialize", "cloud_method"]

@@ -482,5 +482,10 @@ const updateList: { [key in SaveListSettings | SaveListSyncedSettings]: any } = 
     effects: (a: any) => effects.set(a),
     deletedDefaults: (a: any) => deletedDefaults.set({ ...get(deletedDefaults), ...a }),
     audioRouting: (v: any) => initAudioRouting(v),
-    ai: (a: any) => ai.set(a)
+    ai: (a: any) => {
+        if (a?.scripture && a.scripture.autoPresentContextual === undefined && a.scripture.autoPlayContextual === false) {
+            a = { ...a, scripture: { ...a.scripture, autoPresentContextual: true } }
+        }
+        ai.set(a)
+    }
 }

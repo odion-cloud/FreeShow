@@ -79,6 +79,12 @@
                 return "template"
             case "CREATE_OVERLAY":
                 return "overlay"
+            case "CREATE_CATEGORY":
+                return "folder"
+            case "CREATE_PROJECT":
+                return "project"
+            case "CREATE_SHOW":
+                return "show"
             default:
                 return "slide"
         }

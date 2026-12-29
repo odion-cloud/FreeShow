@@ -138,6 +138,7 @@
         // allow click event first
         setTimeout(() => {
             activeDrawerTab.set(newId)
+            if (newId === "ai") activePage.set("ai")
 
             // remove focus for search function to work
             setTimeout(() => (document.activeElement as any)?.blur(), 10)

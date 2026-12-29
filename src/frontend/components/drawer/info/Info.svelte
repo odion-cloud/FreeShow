@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { activeShow, focusMode, forceClock } from "../../../stores"
+    import { activeShow, focusMode, forceClock, smartModuleState } from "../../../stores"
     import Icon from "../../helpers/Icon.svelte"
     import FloatingInputs from "../../input/FloatingInputs.svelte"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
@@ -13,6 +13,7 @@
     import ScriptureInfo from "./ScriptureInfo.svelte"
     import ShowInfo from "./ShowInfo.svelte"
     import TemplateInfo from "./TemplateInfo.svelte"
+    import AIInfo from "./AIInfo.svelte"
 
     export let id: string
 
@@ -28,8 +29,6 @@
         <MediaInfo {optionsOpen} />
     {:else if !$forceClock && id === "audio"}
         <AudioInfo />
-        <!-- {:else if !$forceClock && id === "overlays"}
-        <OverlayInfo /> -->
     {:else if !$forceClock && id === "templates"}
         <TemplateInfo {optionsOpen} />
     {:else if !$forceClock && id === "scripture"}
@@ -38,6 +37,10 @@
         <CalendarInfo {optionsOpen} />
     {:else if !$forceClock && id === "functions"}
         <FunctionsInfo />
+    {:else if id === "ai"}
+        {#if $smartModuleState.installed}
+            <AIInfo />
+        {/if}
     {:else}
         <Center>
             <Clock seconds />

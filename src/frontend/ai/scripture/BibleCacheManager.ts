@@ -1,12 +1,48 @@
 import { Bible } from "json-bible/lib/Bible"
 import { get } from "svelte/store"
+import { Main } from "../../../types/IPC/Main"
+import { requestMain } from "../../IPC/main"
 import { loadJsonBible } from "../../components/drawer/bible/scripture"
 import { scriptures } from "../../stores"
-import { BibleSearchDetector } from "./BibleSearchDetector"
+import { normalizeBookName } from "./referenceDictionary"
+import { BibleSearchDetector, matchUpcomingVerseFromCache } from "./BibleSearchDetector"
 import { CHAPTER_PATTERN, ORDINAL_PREFIX_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
+import { getOrBuildVocabFuzzyIndex } from "./biblePhoneticIndex"
+
+const BOOK_ABBREV_MAP: Record<string, string> = {
+    gen: "Genesis", ex: "Exodus", exod: "Exodus", lev: "Leviticus", num: "Numbers", deut: "Deuteronomy",
+    josh: "Joshua", judg: "Judges", "1 sam": "1 Samuel", "2 sam": "2 Samuel", "1 kgs": "1 Kings", "2 kgs": "2 Kings",
+    "1 chr": "1 Chronicles", "2 chr": "2 Chronicles", neh: "Nehemiah", esth: "Esther",
+    ps: "Psalms", psa: "Psalms", psalm: "Psalms", prov: "Proverbs", pro: "Proverbs",
+    eccl: "Ecclesiastes", ecc: "Ecclesiastes", song: "Song of Solomon", isa: "Isaiah", jer: "Jeremiah",
+    lam: "Lamentations", ezek: "Ezekiel", dan: "Daniel", hos: "Hosea", obad: "Obadiah", mic: "Micah",
+    nah: "Nahum", hab: "Habakkuk", zeph: "Zephaniah", hag: "Haggai", zech: "Zechariah", mal: "Malachi",
+    matt: "Matthew", mat: "Matthew", mk: "Mark", lk: "Luke", jn: "John", rom: "Romans",
+    "1 cor": "1 Corinthians", "2 cor": "2 Corinthians", gal: "Galatians", eph: "Ephesians",
+    phil: "Philippians", php: "Philippians", col: "Colossians",
+    "1 thess": "1 Thessalonians", "2 thess": "2 Thessalonians", "1 thes": "1 Thessalonians", "2 thes": "2 Thessalonians",
+    "1 tim": "1 Timothy", "2 tim": "2 Timothy", tit: "Titus", phlm: "Philemon",
+    heb: "Hebrews", jas: "James", "1 pet": "1 Peter", "2 pet": "2 Peter",
+    "1 jn": "1 John", "2 jn": "2 John", "3 jn": "3 John", rev: "Revelation"
+}
+
+function resolveBookAlias(rawBook: string, availableBooks: string[]): string {
+    const cleaned = normalizeBookName(rawBook.replace(/\.+/g, " ").replace(/\s+/g, " ").trim())
+    const low = cleaned.toLowerCase()
+    const mapped = BOOK_ABBREV_MAP[low] || cleaned
+    const mappedLow = mapped.toLowerCase()
+    const exact = availableBooks.find((b) => b.toLowerCase() === mappedLow || b.toLowerCase() === low)
+    if (exact) return exact
+    if (mappedLow === "psalms") {
+        const singular = availableBooks.find((b) => b.toLowerCase() === "psalm")
+        if (singular) return singular
+    }
+    return availableBooks.find((b) => b.toLowerCase().startsWith(low)) || mapped
+}
 
 export interface BibleCacheData {
     versePool: string[]
+    verseTexts?: string[]
     verseToIdMap: Map<string, number>
     referenceIndex: Map<string, { bookName: string; chapterNumber: number; startVerseId: number; verseCount: number }>
     vocabPool: string[]
@@ -25,6 +61,77 @@ export class BibleCacheManager {
     private static caches: Map<string, BibleSearchDetector> = new Map()
     private static rawCaches: Map<string, BibleCacheData> = new Map()
     private static cachePromises: Map<string, Promise<BibleSearchDetector | null>> = new Map()
+    private static ftsIndexedIds: Set<string> = new Set()
+
+    private static syncFtsIndexInBackground(bibleId: string, bible: Bible) {
+        if (this.ftsIndexedIds.has(bibleId) || typeof window === "undefined") return
+        this.ftsIndexedIds.add(bibleId)
+        try {
+            const verses: Array<{ bookNum: number; bookName: string; chapter: number; verse: number; text: string }> = []
+            bible.books.forEach((book, idx) => {
+                for (const chapter of book.chapters) {
+                    for (const verse of chapter.verses) {
+                        verses.push({
+                            bookNum: idx + 1,
+                            bookName: book.name,
+                            chapter: chapter.number,
+                            verse: verse.number,
+                            text: (verse.text || "").trim()
+                        })
+                    }
+                }
+            })
+            if (verses.length > 0) {
+                void requestMain(Main.AI_BIBLE_INDEX, { bibleId, verses }, undefined, 15000).catch(() => {})
+            }
+        } catch {}
+    }
+
+    public static getLoadedDetector(bibleId: string): BibleSearchDetector | null {
+        return this.caches.get(bibleId) || null
+    }
+
+    public static getRawCache(bibleId: string): BibleCacheData | null {
+        return this.rawCaches.get(bibleId) || null
+    }
+
+    /**
+     * Resolves an offline verse or verse-range reference ("Psalm 34:1", "Ps. 103:1-5", "Col. 1:9")
+     * from cached loaded Bible data. Returns null if the Bible is not cached yet.
+     */
+    public static getVerseText(bibleId: string, rawRef: string): string | null {
+        const cache = this.rawCaches.get(bibleId)
+        if (!cache || !rawRef) return null
+
+        const match = rawRef
+            .trim()
+            .match(/^([1-3]?\s*[A-Za-z][A-Za-z.\s]{1,22}?)\s+(\d{1,3})\s*[:.]\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?$/)
+        if (!match) return null
+
+        const book = resolveBookAlias(match[1], cache.bookNames)
+        const chapter = Number(match[2])
+        const vStart = Number(match[3])
+        const vEnd = match[4] ? Math.min(Number(match[4]), vStart + 7) : vStart
+        if (!book || chapter < 1 || vStart < 1) return null
+
+        const lines: string[] = []
+        for (let v = vStart; v <= vEnd; v++) {
+            const vid = cache.verseToIdMap.get(`${book.toLowerCase()} ${chapter}:${v}`)
+            if (vid === undefined) continue
+            const text = (cache.verseTexts?.[vid] || "").trim()
+            if (!text) continue
+            lines.push(vEnd > vStart ? `${v} ${text}` : text)
+        }
+        return lines.length ? lines.join(" ") : null
+    }
+
+    public static async getVerseTextAsync(bibleId: string, rawRef: string): Promise<string | null> {
+        if (!bibleId || !rawRef) return null
+        if (!this.rawCaches.has(bibleId)) {
+            await this.getCache(bibleId)
+        }
+        return this.getVerseText(bibleId, rawRef)
+    }
 
     public static async getCache(bibleId: string): Promise<BibleSearchDetector | null> {
         if (this.caches.has(bibleId)) return this.caches.get(bibleId)!
@@ -42,6 +149,7 @@ export class BibleCacheManager {
 
             this.rawCaches.set(bibleId, cacheData)
             this.caches.set(bibleId, searchCache)
+            this.syncFtsIndexInBackground(bibleId, bible)
             return searchCache
         })()
 
@@ -91,6 +199,29 @@ export class BibleCacheManager {
         return null
     }
 
+    /**
+     * Checks whether a book+chapter is warm in the active Bible cache (used on speculative interim partials).
+     */
+    public static prewarmBookChapter(bibleId: string, bookName: string, chapterNumber: number): boolean {
+        const cache = this.rawCaches.get(bibleId)
+        if (!cache) return false
+        return cache.referenceIndex.has(`${bookName.toLowerCase()} ${chapterNumber}`)
+    }
+
+    /**
+     * Predictive Reading-Follower: checks whether recent spoken words align with the UPCOMING verse (v+1 or v+2)
+     * so projection can smoothly anticipate and advance while the pastor reads aloud, even with minor ASR typos.
+     */
+    public static matchUpcomingVerseByWords(
+        bibleId: string,
+        currentRef: string,
+        spokenText: string,
+        maxLookahead = 2
+    ): { ref: string; confidence: number; matchedWords: number } | null {
+        const cache = this.rawCaches.get(bibleId)
+        return cache ? matchUpcomingVerseFromCache(cache, currentRef, spokenText, maxLookahead) : null
+    }
+
     private static tokenizeText(text: string): string[] {
         if (!text || typeof text !== "string") return []
         return text
@@ -106,6 +237,7 @@ export class BibleCacheManager {
      */
     private static async buildCacheAsync(bible: Bible): Promise<BibleCacheData> {
         const versePool: string[] = []
+        const verseTexts: string[] = []
         const verseToIdMap: Map<string, number> = new Map()
         const referenceIndex: Map<string, { bookName: string; chapterNumber: number; startVerseId: number; verseCount: number }> = new Map()
         const vocabPool: string[] = []
@@ -138,6 +270,7 @@ export class BibleCacheManager {
                     const verseId = totalVerses
 
                     versePool.push(verseRef)
+                    verseTexts.push((verse.text || "").trim())
                     verseToIdMap.set(verseRef.toLowerCase(), verseId)
                     totalVerses++
                     chapterVerseCount++
@@ -229,8 +362,9 @@ export class BibleCacheManager {
         const bookPattern = bookNames.map((b) => b.replace(/\s+/g, "\\s+")).join("|")
         const refRegex = new RegExp(`\\b((?:(?:[1-3]|${ORDINAL_PREFIX_PATTERN})\\s+)?(?:${bookPattern}))\\b\\s*(?:${CHAPTER_PATTERN})?\\s*(\\d+)(?:[\\s,:.]+(?:${VERSE_PATTERN})?\\s*(\\d+)(?:\\s*[-–—]\\s*(\\d+))?)?`, "iu")
 
-        return {
+        const cacheData: BibleCacheData = {
             versePool,
+            verseTexts,
             verseToIdMap,
             referenceIndex,
             vocabPool,
@@ -244,5 +378,7 @@ export class BibleCacheManager {
             refRegex,
             totalVerses
         }
+        getOrBuildVocabFuzzyIndex(cacheData)
+        return cacheData
     }
 }

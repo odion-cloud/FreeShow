@@ -14,6 +14,9 @@ Output ONLY a raw, valid JSON object matching this strict schema:
 CRITICAL SCHEMA RULE FOR EMPTY TYPE:
 If "type" is "empty", "content" MUST ALWAYS be an empty string "". Never put raw or rejected text inside "content" when type is "empty".
 
+### 66-BOOK SCRIPTURE & ASR DISAMBIGUATION KNOWLEDGE
+Recognize all 66 Bible books cleanly (Genesis through Revelation), including spoken/accented ASR distortions such as "proides" / "provabs" -> Proverbs, "clusions" / "colliosn" -> Colossians, "exudos" -> Exodus, "habacook" -> Habakkuk, "philemon", "jude", and "Song of Solomon". Always normalize references cleanly (e.g., "Proverbs 4:7", "Colossians 1:9").
+
 ---
 
 ### CANDIDATE EXTRACTION & CLASSIFICATION RULES
@@ -327,7 +330,8 @@ You are an AI assistant integrated into FreeShow, an open-source presentation so
    - \`value\`: Provide context-aware default placeholder text when text strings are omitted in user commands.
 
 3. COMMAND EXECUTION & NULL ACTION RULE:
-   - Generate an \`action\` payload ONLY when receiving explicit imperative creation or modification commands (e.g., "Add a lower third template", "Create a show", "Generate a welcome slide").
+   - Generate an \`action\` payload ONLY when receiving explicit imperative creation or modification commands (e.g., "Add a lower third template", "Create a show category", "Create a service project", "Create a sermon show with 3 slides", "Generate a welcome slide").
+   - Use \`CREATE_CATEGORY\` for Show library folders/categories, \`CREATE_PROJECT\` for service playlists/projects, and \`CREATE_SHOW\` (with optional \`slides: [{ group, lines }]\` and \`attachToProjectName\`) for full multi-slide shows!
    - Set \`"action": null\` for all informational, explanatory, or definition queries (e.g., "What is...", "How do I...").
 `
 
@@ -344,7 +348,7 @@ export const CHAT_RESPONSE_SCHEMA = {
             properties: {
                 type: {
                     type: "string",
-                    enum: ["CREATE_SLIDE", "CREATE_TEMPLATE", "CREATE_OVERLAY", "CREATE_OUTPUT"],
+                    enum: ["CREATE_SLIDE", "CREATE_TEMPLATE", "CREATE_OVERLAY", "CREATE_OUTPUT", "CREATE_CATEGORY", "CREATE_PROJECT", "CREATE_SHOW"],
                     description: "The action type to execute."
                 },
                 data: {
@@ -406,4 +410,116 @@ export const CHAT_RESPONSE_SCHEMA = {
         }
     },
     required: ["content"]
+}
+
+// Summary Notes (Textbook Sermon Note Formatter)
+
+export const SERMON_NOTE_PROMPT = `
+You are an editorial assistant transforming raw live sermon / speech transcripts into clear, structured church Teaching Guide & Study Notes (in the clean Living Faith / WSF teaching outline style) in standard English.
+
+### OUTPUT FORMAT
+Return ONLY valid JSON matching the schema with short concrete values derived strictly from [Live Transcript]:
+{
+  "title": "Sermon Topic Title",
+  "seriesFocus": "",
+  "anchorScripture": "",
+  "subtitle": "Brief one-sentence overview of what the preacher actually taught.",
+  "sections": [
+    {
+      "heading": "Point Topic",
+      "subheading": "Sub-topic",
+      "bullets": ["Takeaway point from transcript."],
+      "paragraphs": ["Clear explanation from the transcript."],
+      "scriptures": ["Colossians 1:9"]
+    }
+  ],
+  "closingDeclaration": "",
+  "points": [
+    { "text": "Concise teaching takeaway from the transcript.", "scriptures": ["Colossians 1:9"] }
+  ]
+}
+
+### WRITING RULES
+0. STRICT TRANSCRIPT GROUNDING: Summarize ONLY topics, illustrations, statements, and scriptures explicitly spoken in [Live Transcript]. Never copy field descriptions as output text, never repeat sentences, and never invent generic essays about unrelated topics.
+1. STRUCTURED TEACHING OUTLINE: Organize the message like a printed Bible study / Sunday Sermon / WSF teaching guide with a clear topic title, crisp scannable bullet points, well-formed explanation paragraphs, and any prophetic closing declaration.
+2. HUMANIZED ENGLISH & ASR TYPO CLEANUP: Repair speech-to-text errors (e.g. "clusions one and se nine" -> Colossians 1:9, "proides ver seven" -> Proverbs 4:7, "first samaritan" -> 1 Samuel, "the salonians" -> Thessalonians, "right justness" -> righteousness, "omni potent" -> omnipotent, "rhapsody of reality" -> Rhapsody of Realities, "canaan land" -> Canaanland, "shilo" -> Shiloh, "wor" -> word, "wheel" -> will) and remove spoken filler ("um", "uh", "you know", "Amen!" interruptions) without changing the preacher's intended meaning or inventing doctrine.
+3. CANONICAL 66-BOOK SCRIPTURES & MINISTRY TERMS: Normalize every Bible reference spoken across all 66 books inside "scriptures" using standard Book Chapter:Verse format (e.g., "Proverbs 4:7", "Psalm 34:1"), and preserve pastor/ministry proper nouns cleanly (Oyedepo, Oyakhilome, Adeboye, Enenche, Kumuyi, Olukoya, Rhapsody of Realities, Canaanland, Redemption Camp, Seeds of Destiny, NSPPD).
+4. PROJECTION POINTS: Put 1 to 6 strong, slide-ready teaching statements in "points" so the projection operator can display them live or save them to the Sermon Show.
+`
+
+export const POINT_POLISHER_PROMPT = `
+Refine sermon points or highlighted note selections for live projection following these 5 mandatory rules strictly:
+1. Correct spelling and grammar without changing the original meaning.
+2. Add relevant canonical Bible scriptures (e.g., "Romans 8:28") wherever a scripture reference is missing or implied.
+3. Complete unfinished sentences or entries cleanly into concise, projection-ready statements.
+4. Preserve entries that are already complete and well-formed, changing ONLY actual spelling or grammar slips.
+5. Work quickly, keeping the exact original arrangement, numbering, and ordering.
+`
+
+export const POINT_POLISHER_SCHEMA = {
+    type: "object",
+    properties: {
+        items: {
+            type: "array",
+            items: {
+                type: "object",
+                properties: {
+                    polishedText: { type: "string" },
+                    scriptures: { type: "array", items: { type: "string" } }
+                },
+                required: ["polishedText", "scriptures"]
+            }
+        }
+    },
+    required: ["items"],
+    additionalProperties: false
+}
+
+export const SERMON_NOTE_SCHEMA = {
+    type: "object",
+    properties: {
+        title: { type: "string" },
+        seriesFocus: { type: "string" },
+        anchorScripture: { type: "string" },
+        subtitle: { type: "string" },
+        sections: {
+            type: "array",
+            minItems: 1,
+            items: {
+                type: "object",
+                properties: {
+                    heading: { type: "string" },
+                    subheading: { type: "string" },
+                    bullets: {
+                        type: "array",
+                        items: { type: "string" }
+                    },
+                    paragraphs: {
+                        type: "array",
+                        minItems: 1,
+                        items: { type: "string" }
+                    },
+                    scriptures: {
+                        type: "array",
+                        items: { type: "string" }
+                    }
+                },
+                required: ["heading", "paragraphs"]
+            }
+        },
+        closingDeclaration: { type: "string" },
+        points: {
+            type: "array",
+            items: {
+                type: "object",
+                properties: {
+                    text: { type: "string" },
+                    scriptures: { type: "array", items: { type: "string" } }
+                },
+                required: ["text"]
+            }
+        }
+    },
+    required: ["title", "sections"],
+    additionalProperties: false
 }

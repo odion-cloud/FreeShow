@@ -3,7 +3,7 @@
 
 export const CHAPTER_KEYWORDS = ["chapter", "chapitre", "capítulo", "capitulo", "kapitel", "capitolo", "hoofdstuk", "kapittel"]
 
-export const VERSE_KEYWORDS = ["verses", "verse", "versets", "verset", "versículos", "versículo", "versiculos", "versiculo", "versetti", "versetto", "versen", "vers"]
+export const VERSE_KEYWORDS = ["verses", "verse", "ver", "ves", "vs", "versets", "verset", "versículos", "versículo", "versiculos", "versiculo", "versetti", "versetto", "versen", "vers"]
 
 export const JOINER_KEYWORDS = ["and", "et", "y", "und", "e", "en", "og"]
 

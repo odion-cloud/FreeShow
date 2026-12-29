@@ -12,9 +12,13 @@ import type { ErrorLog, LyricSearchResult, OS } from "../../types/Main"
 import { completeLLM, fetchProviderModels } from "../ai/llm/llmProviders"
 import { setAiKey } from "../ai/setup/aiKeys"
 import { aiHandleLocalSetup, LocalModelManager } from "../ai/setup/LocalModelManager"
+import { SmartModuleManager } from "../ai/setup/SmartModuleManager"
 import { isNativeWayland } from "../utils/gpu"
 import { aiGetModelStatus } from "../ai/setup/status"
 import { SpeechToText } from "../ai/stt/SpeechToTextManager"
+import { checkWindowsAudioEnhancements, openWindowsSoundSettings } from "../ai/stt/winAudioCheck"
+import { indexBibleForFts, queryBibleFts } from "../ai/scripture/fts5BibleSearch"
+import { aiRealtimeHub } from "../ai/realtimeSocket"
 import { getAudioMetadata } from "../audio/audio"
 import { openNowPlaying, setPlayingState, unsetPlayingAudio } from "../audio/nowPlaying"
 import { CaptureHelper } from "../capture/CaptureHelper"
@@ -298,16 +302,81 @@ export const mainResponses: MainResponses = {
             return { success: false, error: error?.message || "Unknown download error" }
         }
     },
-    // AI
+    // AI (upstream)
     [Main.AI_GET_MODELS]: (data) => fetchProviderModels(data.providerId),
     [Main.AI_GET_BIN]: () => LocalModelManager.getDownloadedBinFiles(),
     [Main.AI_LISTEN_START]: (data) => SpeechToText.listen(data.engine, data.engineOptions),
+    [Main.AI_LISTEN_PAUSE]: () => SpeechToText.pause(),
+    [Main.AI_LISTEN_RESUME]: () => SpeechToText.resume(),
     [Main.AI_LISTEN_STOP]: () => SpeechToText.stop(),
+    [Main.AI_LISTEN_FLUSH]: () => SpeechToText.flush(),
+    [Main.AI_SCENE_UPDATE]: (data) => SpeechToText.updateSceneHint(data.scene, data.subLabel),
     [Main.AI_AUDIO_DATA]: (data) => SpeechToText.pushAudio(data.buffer),
+    [Main.AI_AUDIO_LOOPBACK]: () => SpeechToText.getAudioLoopback(),
     [Main.AI_GET_STATUS]: (data) => aiGetModelStatus(data),
     [Main.AI_SETUP]: (data) => aiHandleLocalSetup(data),
     [Main.AI_SET_KEY]: (data) => setAiKey(data),
-    [Main.AI_LLM_COMPLETE]: (data) => completeLLM(data)
+    [Main.AI_LLM_COMPLETE]: (data) => completeLLM(data),
+    [Main.AI_WS_PORT]: () => aiRealtimeHub.start(),
+    [Main.AI_WIN_AUDIO_CHECK]: () => checkWindowsAudioEnhancements(),
+    [Main.AI_WIN_AUDIO_OPEN]: () => openWindowsSoundSettings(),
+    [Main.AI_BIBLE_INDEX]: async (data) => indexBibleForFts(data.bibleId, data.verses),
+    [Main.AI_BIBLE_SEARCH]: async (data) => queryBibleFts(data.bibleId, data.query, { contextBook: data.contextBook, contextChapter: data.contextChapter, limit: data.limit }),
+    [Main.AI_SAVE_NOTE]: async (data) => {
+        try {
+            const notesDir = path.join(getDataFolderRoot(), "Notes")
+            fs.mkdirSync(notesDir, { recursive: true })
+            const stamp = new Date().toISOString().slice(0, 10)
+            const slug = String(data?.title || "Sermon_Notes")
+                .replace(/^Study Notes:\s*/i, "")
+                .replace(/[<>:"/\\|?*\x00-\x1F]+/g, "")
+                .trim()
+                .replace(/\s+/g, "_")
+                .slice(0, 60) || "Sermon_Notes"
+            const filePath = path.join(notesDir, `${stamp}_${slug}.txt`)
+            fs.writeFileSync(filePath, String(data?.content || ""), "utf8")
+            return { ok: true, filePath }
+        } catch (err) {
+            return { ok: false, error: String((err as Error)?.message || err) }
+        }
+    },
+    [Main.AI_APPEND_TRANSCRIPT]: async (data) => {
+        try {
+            const notesDir = path.join(getDataFolderRoot(), "Notes")
+            await fs.promises.mkdir(notesDir, { recursive: true })
+            const stamp = new Date().toISOString().slice(0, 10)
+            const filePath = path.join(notesDir, `${stamp}_Live_Transcript.txt`)
+            if (data?.reset) {
+                await fs.promises.writeFile(filePath, "", "utf8")
+                return { ok: true, filePath }
+            }
+            const clean = String(data?.text || "").trim()
+            if (clean) {
+                await fs.promises.appendFile(filePath, `${clean}\n`, "utf8")
+            }
+            return { ok: true, filePath }
+        } catch {
+            return { ok: false }
+        }
+    },
+    [Main.AI_READ_TRANSCRIPT]: async () => {
+        try {
+            const stamp = new Date().toISOString().slice(0, 10)
+            const filePath = path.join(getDataFolderRoot(), "Notes", `${stamp}_Live_Transcript.txt`)
+            if (!fs.existsSync(filePath)) return { text: "", filePath }
+            const text = fs.readFileSync(filePath, "utf8").slice(-50000)
+            return { text, filePath }
+        } catch {
+            return { text: "" }
+        }
+    },
+    [Main.AI_MODULE_STATUS]: () => SmartModuleManager.getStatus(),
+    [Main.AI_MODULE_CHECK_UPDATE]: () => SmartModuleManager.checkForUpdate(),
+    [Main.AI_MODULE_INSTALL]: () => SmartModuleManager.installOrUpdate(),
+    [Main.AI_MODULE_UNINSTALL]: (data) => SmartModuleManager.uninstall(Boolean(data?.deleteModels)),
+    [Main.AI_MODULE_START]: () => SmartModuleManager.start(),
+    [Main.AI_MODULE_STOP]: () => SmartModuleManager.stop(),
+    [Main.AI_MODULE_OPEN_UI]: () => SmartModuleManager.openUi()
 }
 
 /// ///////
@@ -570,7 +639,7 @@ export function autoErrorReport() {
 
     Sentry.init({
         dsn: "https://5d1069c3cb6faaa6e7ad0d9dc0145361@o4510419080445952.ingest.us.sentry.io/4510419082346496",
-        beforeSend(event) {
+        beforeSend(event: any) {
             // filter out known non-critical errors
             const eventStr = JSON.stringify(event)
             return ERROR_FILTER.some((filter) => eventStr.includes(filter)) ? null : event

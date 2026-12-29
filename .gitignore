@@ -23,3 +23,11 @@ test-results/
 *.ipr
 *.iws
 .serena
+
+# Local AI backups, binaries, logs, and temp files
+_backup_legacy_ai/
+models/ai_models/
+*.timestamp-*.mjs
+vite_*.log
+benchmarks/audio/*.wav
+1.31.1-asyncify

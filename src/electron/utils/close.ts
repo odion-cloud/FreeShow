@@ -10,6 +10,7 @@ import { RtmpStreamer } from "../streaming/RtmpStreamer"
 import { stopApiListener } from "./api"
 import { stopMidi } from "./midi"
 import { SpeechToText } from "../ai/stt/SpeechToTextManager"
+import { SmartModuleManager } from "../ai/setup/SmartModuleManager"
 import { unsetPlayingAudio } from "../audio/nowPlaying"
 
 export let dialogClose = false // is unsaved
@@ -34,6 +35,7 @@ export async function exitApp() {
     dialogClose = false
 
     SpeechToText.stop()
+    void SmartModuleManager.stop()
 
     RtmpStreamer.stopAll()
     await OutputHelper.Lifecycle.closeAllOutputs()

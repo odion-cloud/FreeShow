@@ -132,16 +132,31 @@ async function getLocalBible(id: string) {
 
 // GET CONTENT
 
-export async function getActiveScripturesContent(selectedVerses: (number | string)[][] | null = null) {
-    const tabId = get(drawerTabsData).scripture?.activeSubTab || ""
+export interface HeadlessScriptureTarget {
+    tabId?: string
+    reference: {
+        book: number | string
+        chapters?: number[]
+        chapter?: number
+        verses: (number | string)[][]
+    }
+}
+
+export async function getActiveScripturesContent(selectedVerses: (number | string)[][] | null = null, overrideTarget?: HeadlessScriptureTarget) {
+    const tabId = overrideTarget?.tabId || get(drawerTabsData).scripture?.activeSubTab || ""
     const selectedScriptureData = get(scriptures)[tabId]
     if (!selectedScriptureData) return null
 
-    const active = get(activeScripture).reference
+    const active = overrideTarget?.reference || get(activeScripture).reference
+    const activeChapters = Array.isArray(active?.chapters)
+        ? active.chapters
+        : (active as { chapter?: number })?.chapter !== undefined
+          ? [Number((active as { chapter?: number }).chapter)]
+          : []
 
     if (!selectedVerses) {
         selectedVerses =
-            active?.verses.map((v) => {
+            active?.verses?.map((v) => {
                 if (!Array.isArray(v)) return []
                 return sortScriptureSelection(v)
             }) || []
@@ -170,7 +185,7 @@ export async function getActiveScripturesContent(selectedVerses: (number | strin
                     const Book = await BibleData.getBook(active?.book)
                     bookName = Book.name
                     bookAbbr = Book.getAbbreviation()
-                    selectedChapters = active?.chapters.map((c) => Number(c)) || []
+                    selectedChapters = activeChapters.map((c) => Number(c))
                     Chapters = await Promise.all(selectedChapters.map((c) => Book.getChapter(c)))
                 } catch (err) {
                     console.error("Error loading scripture book/chapter data:", id, err)
@@ -198,7 +213,7 @@ export async function getActiveScripturesContent(selectedVerses: (number | strin
                     return id >= minVerseNumber && id <= maxVerseNumber
                 })
 
-                const offsetId = `${id}-${active?.book}-${active?.chapters[0]}`
+                const offsetId = `${id}-${active?.book}-${activeChapters[0]}`
                 const offsets = selectedScriptureData?.collection?.offsets || {}
                 const offset = offsets[offsetId] || 0
 
@@ -293,16 +308,20 @@ export function sortScriptureSelection(selection: (string | number)[]) {
 
 // OUTPUT
 
-export async function playScripture() {
+export async function playScriptureHeadless(target: HeadlessScriptureTarget) {
+    return playScripture(target)
+}
+
+export async function playScripture(overrideTarget?: HeadlessScriptureTarget) {
     if (get(outLocked)) return
 
-    const biblesContent = await getActiveScripturesContent()
+    const biblesContent = await getActiveScripturesContent(null, overrideTarget)
     if (!biblesContent?.length || !biblesContent[0]) return
 
     const selectedChapters = biblesContent[0].chapters || []
     const selectedVerses = biblesContent[0].activeVerses || []
 
-    const { slides, attributions, slideDynamicValues } = await getScriptureSlidesNew({ biblesContent, selectedChapters, selectedVerses }, true)
+    const { slides, attributions, slideDynamicValues } = await getScriptureSlidesNew({ biblesContent, selectedChapters, selectedVerses, overrideTarget }, true)
 
     const fullReferenceRange = buildFullReferenceRange(selectedChapters, selectedVerses)
     // include every selected chapter/verse in the displayed reference label
@@ -312,7 +331,7 @@ export async function playScripture() {
 
     // scripture usage history
     scriptureHistory.update((a) => {
-        const tabId = get(drawerTabsData).scripture?.activeSubTab || ""
+        const tabId = overrideTarget?.tabId || get(drawerTabsData).scripture?.activeSubTab || ""
         const tabData = get(scriptures)[tabId]
         const version = tabData?.customName || tabData?.name || biblesContent[0].version || ""
 
@@ -352,7 +371,7 @@ export async function playScripture() {
     const settings = { backgroundColor: _template.getSetting("backgroundColor") }
 
     const tempItems: Item[] = slides[0] || []
-    const categoryId = get(drawerTabsData).scripture?.activeSubTab || ""
+    const categoryId = overrideTarget?.tabId || get(drawerTabsData).scripture?.activeSubTab || ""
 
     const [previousSlides, nextSlides] = await Promise.all([getPreviousSlides(), getNextSlides()])
 
@@ -387,7 +406,7 @@ export async function playScripture() {
         const promises: any[] = []
         for (let i = 1; i <= includeCount; i++) {
             const verseIndex = lowestIndex - i
-            promises.push(getScriptureSlidesNew({ biblesContent: biblesContent!, selectedChapters, selectedVerses: [[verseIndex]] }, true, true).then((res) => res.slides[0]))
+            promises.push(getScriptureSlidesNew({ biblesContent: biblesContent!, selectedChapters, selectedVerses: [[verseIndex]], overrideTarget }, true, true).then((res) => res.slides[0]))
         }
 
         return Promise.all(promises)
@@ -398,7 +417,7 @@ export async function playScripture() {
         const promises: any[] = []
         for (let i = 1; i <= includeCount; i++) {
             const verseIndex = highestIndex + i
-            promises.push(getScriptureSlidesNew({ biblesContent: biblesContent!, selectedChapters, selectedVerses: [[verseIndex]] }, true, true).then((res) => res.slides[0]))
+            promises.push(getScriptureSlidesNew({ biblesContent: biblesContent!, selectedChapters, selectedVerses: [[verseIndex]], overrideTarget }, true, true).then((res) => res.slides[0]))
         }
 
         return Promise.all(promises)
@@ -796,7 +815,7 @@ export async function getScriptureSlidesNew(data: any, onlyOne = false, disableR
     const selectedChapters = data.selectedChapters as number[]
     const selectedVerses = data.selectedVerses as (number | string)[][]
     // const biblesContent = (data.biblesContent || []).filter(Boolean) as BibleContent[]
-    const biblesContent = (await getActiveScripturesContent(selectedVerses)) || []
+    const biblesContent = (await getActiveScripturesContent(selectedVerses, data?.overrideTarget)) || []
     if (!biblesContent?.length || !biblesContent[0]) return { slides: [], groupNames: [], attributions: [], slideDynamicValues: [] }
 
     const totalVerses = selectedVerses.reduce((sum, chapterVerses) => sum + (chapterVerses?.length || 0), 0)

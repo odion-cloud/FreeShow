@@ -8,10 +8,10 @@ import { clearAudio } from "../../audio/audioFading"
 import { AudioPlayer } from "../../audio/audioPlayer"
 import { AudioPlaylist } from "../../audio/audioPlaylist"
 import { dbToGain } from "../../audio/dBUtils"
-import { activeDrawerTab, activeEdit, activePage, activeProject, activeShow, activeTimers, audioChannelsData, audioPlaylists, audioRouting, draw, drawSettings, drawTool, folders, groupNumbers, groups, media, openScripture, outLocked, outputs, overlays, pdfImports, playingAudio, playingMetronome, projects, refreshEditSlide, selected, shows, showsCache, sortedShowsList, special, sttTempDisabled, styles, timers, variables } from "../../stores"
+import { activeDrawerTab, activeEdit, activePage, activeProject, activeShow, activeTimers, ai, audioChannelsData, audioPlaylists, audioRouting, draw, drawSettings, drawTool, folders, groupNumbers, groups, media, openScripture, outLocked, outputs, overlays, pdfImports, playingAudio, playingMetronome, projects, refreshEditSlide, scriptures, selected, shows, showsCache, sortedShowsList, special, sttTempDisabled, styles, timers, variables } from "../../stores"
 import { newToast } from "../../utils/common"
 import { send } from "../../utils/request"
-import { parseEngScriptureRefToNumbers, resolveScriptureReference } from "../drawer/bible/scripture"
+import { parseEngScriptureRefToNumbers, playScriptureHeadless, resolveScriptureReference } from "../drawer/bible/scripture"
 import { isOutputRecording, startOutputRecording, stopMediaRecorder, stopOutputRecording } from "../drawer/live/recorder"
 import { getDynamicValue } from "../edit/scripts/itemHelpers"
 import { keysToID, removeDeleted, sortByName } from "../helpers/array"
@@ -743,6 +743,18 @@ export async function startScripture(data: API_scripture) {
         }
 
         ref = { book: resolved.book, chapter: resolved.chapter, verses: [resolved.verses] }
+    }
+
+    const shouldNavigate = data.navigate ?? get(ai)?.navigateOnScripture === true
+    if (!shouldNavigate && data.play !== false) {
+        const targetTabId = data.id || get(ai)?.bibleId || get(drawerTabsData)?.scripture?.activeSubTab || Object.keys(get(scriptures)).find((id) => !get(scriptures)[id]?.api) || ""
+        if (targetTabId) {
+            await playScriptureHeadless({
+                tabId: targetTabId,
+                reference: { book: ref.book, chapters: [ref.chapter], verses: ref.verses }
+            })
+            return
+        }
     }
 
     if (get(activePage) !== "edit") activePage.set("show")

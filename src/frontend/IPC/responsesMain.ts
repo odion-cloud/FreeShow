@@ -51,7 +51,11 @@ import {
     activeProject,
     activeShow,
     activeTimers,
+    addAiActivityLog,
+    aiScene,
+    aiSceneMeta,
     aiSttStatus,
+    vadState,
     alertMessage,
     audioData,
     cloudSyncData,
@@ -702,6 +706,22 @@ export const mainResponses: MainResponses = {
     [Main.TIMECODE_AUDIO_DATA]: (data) => processTimecodeFrame(data!),
 
     // AI
-    [ToMain.AI_STATUS]: (data) => aiSttStatus.set(data),
+    [ToMain.AI_STATUS]: (data) => {
+        aiSttStatus.update((prev) => ({
+            aecMode: data.state === "stopped" ? undefined : prev.aecMode,
+            audioHealth: data.state === "stopped" ? undefined : data.audioHealth ?? prev.audioHealth,
+            ...data
+        }))
+        if (data.vadState) vadState.set(data.vadState)
+        if (data.scene) aiScene.set(data.scene)
+        if (data.sceneSubLabel !== undefined) {
+            aiSceneMeta.update((m) => ({ ...m, subLabel: data.sceneSubLabel || "", changedAt: Date.now() }))
+        }
+        if (data.state === "error" && data.message) {
+            addAiActivityLog("error", "stt", data.message)
+        } else if (data.message && data.state === "stopped") {
+            addAiActivityLog("info", "stt", data.message)
+        }
+    },
     [ToMain.AI_TRANSCRIPT]: (data) => Transcript.push(data)
 }

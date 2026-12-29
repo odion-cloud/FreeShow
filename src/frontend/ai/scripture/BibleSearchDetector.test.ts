@@ -198,4 +198,252 @@ describe("BibleSearchDetector content matching", () => {
         expect(result?.content).toBe("Psalms 23:1")
         expect(result?.confidence).toBeGreaterThanOrEqual(80)
     })
+
+    it("resolves pre-warmed paraphrased quotes via search() and caches repeat windows", async () => {
+        const paraphrase = await detector.search("Now remember that no weapon formed against you shall prosper in Jesus name", "")
+        // Sparse mock Bible without Isaiah 54:17 safely falls back without false positives
+        expect(paraphrase).toBeNull()
+
+        const john = await detector.search("Let us never forget that for God so loved the world", "")
+        expect(john?.content).toBe("John 3:16")
+        expect(john?.confidence).toBeGreaterThanOrEqual(90)
+
+        const repeated = await detector.search("Let us never forget that for God so loved the world", "")
+        expect(repeated?.content).toBe("John 3:16")
+    })
+
+    it("caps loose scattered sermon commentary (maxRun < 3) below 80% so it never auto-hijacks unrelated verses", async () => {
+        const lukeCache = buildMockCache(
+            [
+                {
+                    book: "Luke",
+                    chapter: 8,
+                    verse: 10,
+                    text: "And he said, Unto you it is given to know the mysteries of the kingdom of God: but to others in parables; that seeing they might not see, and hearing they might not understand."
+                }
+            ],
+            { ...commonDocFreqs, kingdom: 300, understand: 180, mysteries: 25 }
+        )
+        const lukeDetector = new BibleSearchDetector(lukeCache)
+        const commentaryHit = await lukeDetector.findContentMatch(
+            "In the kingdom of God nothing can be outstanding without understanding the secret to everything"
+        )
+        if (commentaryHit) {
+            expect(commentaryHit.confidence).toBeLessThan(80)
+        }
+    })
+
+    it("detects accented ten-lepers parable quotes as Luke 17:17/19 while rejecting loose commentary like 2 Kings 4:13", async () => {
+        const sermonCache = buildMockCache(
+            [
+                {
+                    book: "Luke",
+                    chapter: 17,
+                    verse: 17,
+                    text: "And Jesus answering said, Were there not ten cleansed? but where are the nine?"
+                },
+                {
+                    book: "Luke",
+                    chapter: 17,
+                    verse: 18,
+                    text: "There are not found that returned to give glory to God, save this stranger."
+                },
+                {
+                    book: "Luke",
+                    chapter: 17,
+                    verse: 19,
+                    text: "And he said unto him, Arise, go thy way: thy faith hath made thee whole."
+                },
+                {
+                    book: "2 Kings",
+                    chapter: 4,
+                    verse: 13,
+                    text: "Behold, thou hast been careful for us with all this care; what is to be done for thee?"
+                },
+                {
+                    book: "Mark",
+                    chapter: 4,
+                    verse: 11,
+                    text: "And he said unto them, Unto you it is given to know the mystery of the kingdom of God."
+                }
+            ],
+            {
+                ...commonDocFreqs,
+                cleansed: 18,
+                ten: 210,
+                nine: 45,
+                stranger: 95,
+                faith: 320,
+                whole: 240,
+                done: 490,
+                mystery: 24,
+                kingdom: 300
+            }
+        )
+        const sermonDetector = new BibleSearchDetector(sermonCache)
+
+        const parableHit = await sermonDetector.search(
+            "When the one leopard returned to give glory to God Jesus looked at him and said were they not ten that were cleansed. We are denying Stanger He said Now c your feet as made you whole",
+            ""
+        )
+        expect(parableHit?.content).toBe("Luke 17:19")
+        expect(parableHit?.confidence).toBeGreaterThanOrEqual(88)
+
+        const falseKingsHit = await sermonDetector.findContentMatch(
+            "scripturally we remind him of what is remaining to be done the things that are yet to be addressed"
+        )
+        if (falseKingsHit) {
+            expect(falseKingsHit.confidence).toBeLessThan(80)
+        }
+
+        const ps9210Cache = buildMockCache([
+            {
+                book: "Psalms",
+                chapter: 92,
+                verse: 10,
+                text: "But my horn shalt thou exalt like the horn of an unicorn: I shall be anointed with fresh oil."
+            },
+            {
+                book: "Psalms",
+                chapter: 92,
+                verse: 11,
+                text: "Mine eye also shall see my desire on mine enemies, and mine ears shall hear my desire of the wicked that rise up against me."
+            }
+        ])
+        const ps92Detector = new BibleSearchDetector(ps9210Cache)
+        const ps92Hit = await ps92Detector.search("He said, My home shall now exist as a horn of a unicorn", "")
+        expect(ps92Hit?.content).toBe("Psalms 92:10")
+        expect(ps92Hit?.confidence).toBeGreaterThanOrEqual(88)
+
+        const ps9211Hit = await ps92Detector.search(
+            "He said, My eye will see my dis. ire upon my enemies. He said and my ears will hear my desound the weak get that rise up against me",
+            ""
+        )
+        expect(ps9211Hit?.content).toBe("Psalms 92:11")
+        expect(ps9211Hit?.confidence).toBeGreaterThanOrEqual(88)
+    })
+
+    it("resolves unseen ASR-garbled vocabulary and 2-token splits across any verse via automatic phonetic & SymSpell index", async () => {
+        // Note: Use archaic/unique words NOT in commonBiblicalPhrases or phoneticCorrector rules!
+        const wholeCorpusCache = buildMockCache(
+            [
+                {
+                    book: "Habakkuk",
+                    chapter: 2,
+                    verse: 4,
+                    text: "Behold, his soul which is lifted up is not upright in him: but the just shall live by his faith."
+                },
+                {
+                    book: "Jude",
+                    chapter: 1,
+                    verse: 24,
+                    text: "Now unto him that is able to keep you from falling, and to present you faultless before the presence of his glory with exceeding joy."
+                },
+                {
+                    book: "Proverbs",
+                    chapter: 4,
+                    verse: 7,
+                    text: "Wisdom is the principal thing; therefore get wisdom: and with all thy getting get understanding."
+                }
+            ],
+            {
+                ...commonDocFreqs,
+                behold: 420,
+                lifted: 85,
+                upright: 92,
+                faith: 320,
+                falling: 48,
+                faultless: 5,
+                presence: 120,
+                glory: 350,
+                exceeding: 44,
+                wisdom: 190,
+                principal: 8,
+                understanding: 150
+            }
+        )
+        const detector = new BibleSearchDetector(wholeCorpusCache)
+
+        // 1) "faultless" garbled as "foltles", "presence" garbled as "presens" -> matches Jude 1:24 directly without manual rules
+        const judeHit = await detector.findContentMatch("able to keep you from falling and present you foltles before the presens of his glory")
+        expect(judeHit?.content).toBe("Jude 1:24")
+        expect(judeHit?.confidence).toBeGreaterThanOrEqual(82)
+
+        // 2) "principal" garbled as "prinsipol", "understanding" split/garbled as "under standing" -> matches Proverbs 4:7
+        const provHit = await detector.findContentMatch("Wisdom is the prinsipol thing therefore get wisdom and get under standing")
+        expect(provHit?.content).toBe("Proverbs 4:7")
+        expect(provHit?.confidence).toBeGreaterThanOrEqual(82)
+
+        // 3) Unrelated commentary must not false-trigger even if it contains OOV garbled words
+        const unrelated = await detector.findContentMatch("welcoming every visiting family to our Wednesday evening fellowship service")
+        expect(unrelated).toBeNull()
+    })
+
+    it("detects Ten Lepers even with 'cleosed / we are denied / go your feet as made' ASR distortions and blocks Luke 22:58 / Luke 8:11 false hits", async () => {
+        const lepersCache = buildMockCache(
+            [
+                {
+                    book: "Luke",
+                    chapter: 17,
+                    verse: 17,
+                    text: "And Jesus answering said, Were there not ten cleansed? but where are the nine?"
+                },
+                {
+                    book: "Luke",
+                    chapter: 17,
+                    verse: 18,
+                    text: "There are not found that returned to give glory to God, save this stranger."
+                },
+                {
+                    book: "Luke",
+                    chapter: 17,
+                    verse: 19,
+                    text: "And he said unto him, Arise, go thy way: thy faith hath made thee whole."
+                },
+                {
+                    book: "Luke",
+                    chapter: 22,
+                    verse: 58,
+                    text: "And after a little while another saw him, and said, Thou art also of them. And Peter said, Man, I am not."
+                },
+                {
+                    book: "Luke",
+                    chapter: 8,
+                    verse: 11,
+                    text: "Now the parable is this: The seed is the word of God."
+                }
+            ],
+            {
+                ...commonDocFreqs,
+                cleansed: 18,
+                stranger: 95,
+                glory: 350,
+                parable: 30,
+                seed: 280,
+                another: 450,
+                saw: 520,
+                him: 6600,
+                said: 3999,
+                little: 240,
+                while: 200,
+                peter: 160,
+                man: 2500,
+                them: 6000,
+                word: 690,
+                not: 6500,
+                after: 1100
+            }
+        )
+        const detector = new BibleSearchDetector(lepersCache)
+        const hit17 = await detector.search("Jesus looked at him and said were they not ten that were cleosed. We are denied", "")
+        expect(hit17?.content).toBe("Luke 17:17")
+        expect(hit17?.confidence).toBeGreaterThanOrEqual(88)
+
+        const hit19 = await detector.search("He said Now go your feet as made you whole or complete", "")
+        expect(hit19?.content).toBe("Luke 17:19")
+        expect(hit19?.confidence).toBeGreaterThanOrEqual(88)
+
+        const falseHit = await detector.findContentMatch("jesus looked at him and said man the word of god is good")
+        expect(falseHit).toBeNull()
+    })
 })

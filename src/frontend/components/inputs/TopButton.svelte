@@ -18,6 +18,11 @@
         activePage.set(id)
 
         if (id === "edit") openActiveShow()
+        if (id === "ai") {
+            import("../../stores").then(({ activeDrawerTab }) => {
+                activeDrawerTab.set("ai")
+            })
+        }
     }
 
     function openActiveShow() {

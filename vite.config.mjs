@@ -50,10 +50,20 @@ export default defineConfig({
         port: 3000,
         host: "127.0.0.1",
         strictPort: true,
-        middlewareMode: false
+        middlewareMode: false,
+        headers: {
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "credentialless"
+        }
     },
     resolve: {
         dedupe: ["svelte"],
         ...(!production && { alias: { "/src": "../src" } })
+    },
+    optimizeDeps: {
+        exclude: ["@moonshine-ai/moonshine-wasm"],
+        esbuildOptions: {
+            target: "esnext"
+        }
     }
 })

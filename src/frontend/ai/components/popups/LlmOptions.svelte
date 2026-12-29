@@ -23,6 +23,7 @@
 
     const providerOptions = [
         { value: "none", label: translateText("main.none") },
+        { value: "local_llama", label: "Local - Tiny Brain (Built-in GGUF)" },
         { value: "ollama", label: "Local - Ollama" },
         { value: "anthropic", label: "Anthropic (Claude)" },
         { value: "openai", label: "OpenAI (GPT)" },
@@ -77,7 +78,8 @@
 
         const result = await requestMain(Main.AI_GET_STATUS, { engineId: provider })
         status = result || null
-        if (status?.[provider]?.error) newToast(status?.[provider]?.error)
+        const err = status?.[provider]?.error
+        if (err) newToast(err)
     }
 
     // API KEY
@@ -90,7 +92,7 @@
     }
 
     async function saveKey() {
-        if (!keyInput || provider === "none" || provider === "ollama") return
+        if (!keyInput || provider === "none" || provider === "ollama" || provider === "local_llama") return
 
         const isValid = await requestMain(Main.AI_SET_KEY, { providerId: provider, key: keyInput })
         if (!isValid) {
@@ -109,6 +111,8 @@
 
 {#if provider === "none"}
     <!-- explicitly no LLM - detection runs on speech-to-text alone -->
+{:else if provider === "local_llama"}
+    <!-- runs offline inside llama-server using GGUF models downloaded in Settings -> Smart -> Models -->
 {:else if provider === "ollama"}
     <!-- no API key: everything runs on the local ollama server - just make sure the model is pulled -->
 {:else}

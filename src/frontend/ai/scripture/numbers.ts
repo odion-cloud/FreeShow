@@ -38,7 +38,11 @@ const SINGLE_NUMBER_REGEX = new RegExp(`\\b(${SORTED_NUMBER_WORDS.join("|")})\\b
 const HUNDRED_WORD_KEYS = Object.keys(HUNDREDS_WORDS)
     .sort((a, b) => b.length - a.length)
     .join("|")
-const MULTIPLIER_WORDS = [...Object.keys(UNIT_WORDS), ...Object.keys(ORDINAL_UNIT_WORDS)].sort((a, b) => b.length - a.length).join("|")
+const CONTEXT_MULTIPLIER_WORDS: Record<string, number> = { to: 2, en: 1 }
+const MULTIPLIER_WORDS = [...new Set([...Object.keys(UNIT_WORDS), ...Object.keys(ORDINAL_UNIT_WORDS), ...Object.keys(CONTEXT_MULTIPLIER_WORDS)])]
+    .sort((a, b) => b.length - a.length)
+    .join("|")
+const NORWEGIAN_CONTEXT_NUMBER_RE = /(?<=\b(?:kapittel|kap\.?|vers|salme|og|til)\s+)(to|en)\b/giu
 
 // Hundred regex: matches "2 cent 16", "deux cents seize", "to hundre og seksten", "one hundred and nineteen", etc.
 const HUNDRED_PATTERN = new RegExp(`\\b(?:(\\d+|${MULTIPLIER_WORDS})\\s*)?(${HUNDRED_WORD_KEYS})\\s*(?:(?:${CONNECTOR_PATTERN})\\s*)?(\\d+|${SORTED_NUMBER_WORDS.join("|")})?\\b`, "giu")
@@ -52,7 +56,8 @@ export function normalizeNumbers(text: string, bookNames?: string[]): string {
         const baseHundredVal = HUNDREDS_WORDS[hundredWord.toLowerCase()] || 100
         let mult = 1
         if (hundredMultiplier) {
-            mult = ALL_NUMBER_WORDS[hundredMultiplier.toLowerCase()] || parseInt(hundredMultiplier, 10) || 1
+            const multKey = hundredMultiplier.toLowerCase()
+            mult = ALL_NUMBER_WORDS[multKey] || CONTEXT_MULTIPLIER_WORDS[multKey] || parseInt(hundredMultiplier, 10) || 1
         }
 
         let rem = 0
@@ -96,6 +101,9 @@ export function normalizeNumbers(text: string, bookNames?: string[]): string {
         const val = ALL_NUMBER_WORDS[lower]
         return val !== undefined ? val.toString() : match
     })
+
+    // 5b. Norwegian "to"/"en" only inside explicit chapter/verse/range contexts (protects English "turn to John")
+    normalized = normalized.replace(NORWEGIAN_CONTEXT_NUMBER_RE, (_, w) => (w.toLowerCase() === "to" ? "2" : "1"))
 
     // 6. Normalize range keyword patterns (e.g., "1 through 6" -> "1-6", "1 à 6" -> "1-6", "1 bis 6" -> "1-6")
     normalized = normalized.replace(RANGE_REGEX, "$1-$2")

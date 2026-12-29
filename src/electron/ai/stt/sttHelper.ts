@@ -1,24 +1,40 @@
+import type { AudioHealthMetrics } from "../../../types/ai/AiSettings"
+
+export const SAMPLE_RATE = 16000
+
+export type SttScene = "speech" | "music_mixed" | "worship" | "crowd_reaction" | "prayer"
+
 export interface TranscriberSegment {
     text: string
     startMs: number
     endMs: number
     language?: string
     music?: boolean
+    crowdReaction?: boolean
+    prayer?: boolean
     utteranceEnd?: boolean
     confidence?: number // 0-100, how sure the engine was of these words (streaming engine only)
     glue?: boolean // continues the previous segment's last word: a comma or a plural that arrived after it settled
+    lowRms?: boolean // true when captured segment energy is very quiet (e.g., breath / speaker bleed)
 }
 
 export interface TranscriptionDriver {
-    start(): Promise<void>
-    stop(): Promise<void>
-    pushAudio(buffer: Uint8Array): void
+    start(): Promise<void | boolean>
+    stop(): Promise<void | boolean>
+    pause?(): void
+    resume?(): void
+    flush?(): void
+    pushAudio(buffer: Uint8Array): void | boolean
+    getLoopback?(): Promise<{ rawPcm16: Uint8Array; cleanPcm16: Uint8Array; sampleRate: number; durationMs: number; health?: AudioHealthMetrics } | null> | { rawPcm16: Uint8Array; cleanPcm16: Uint8Array; sampleRate: number; durationMs: number; health?: AudioHealthMetrics } | null
 }
 
 export interface DriverCallbacks {
     onSegment: (segment: TranscriberSegment) => void
     onError: (message: string) => void
     onInterim?: (text: string) => void
+    onVadState?: (vadState: "listening" | "speaking" | "processing") => void
+    onScene?: (scene: SttScene, subLabel?: string) => void
+    onAudioHealth?: (health: AudioHealthMetrics) => void
 }
 
 export const SEAM_MATCH_MAX_WORDS = 8
@@ -196,4 +212,153 @@ export function isMusicAnnotation(text: string): boolean {
     const labels = text.match(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[[(*][^\])*]*$/g)
     if (!labels) return false
     return labels.some((label) => MUSIC_WORDS.test(label))
+}
+
+export function int16ToFloat32(buffer: Uint8Array): Float32Array {
+    const count = Math.floor(buffer.byteLength / 2)
+    const samples = new Float32Array(count)
+    const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+    for (let i = 0; i < count; i++) {
+        samples[i] = view.getInt16(i * 2, true) / 32768
+    }
+    return samples
+}
+
+export function normalizeQuietAudio(samples: Float32Array, targetRms = 0.05, minRms = 0.012, maxGain = 2.5): Float32Array {
+    let sumSq = 0
+    for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i]
+    const rms = Math.sqrt(sumSq / Math.max(1, samples.length))
+    if (rms < minRms || rms >= targetRms) return samples
+
+    const gain = Math.min(maxGain, targetRms / rms)
+    const out = new Float32Array(samples.length)
+    for (let i = 0; i < samples.length; i++) {
+        out[i] = Math.max(-1, Math.min(1, samples[i] * gain))
+    }
+    return out
+}
+
+const NON_LATIN_SCRIPT_RE = /[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
+const PHANTOM_HALLUCINATION_RE = /^(?:thank(?:s|\s+you)\s+(?:very\s+much\s+)?for\s+watching[.!,\s]*|please\s+subscribe[.!,\s]*|subscribe\s+to\s+(?:the|my|our)\s+channel[.!,\s]*|amara\.org[.!,\s]*|sous-titres(?:\s+r[ée]alis[ée]s)?.*|subtitles\s+by.*|gracias\s+por\s+ver.*|muito\s+obrigado(?:\s+por\s+assistir)?[.!,\s]*|obrigad[oa]\s+por\s+assistir[.!,\s]*|merci\s+d'avoir\s+regard[ée].*|the\s+end[.!,\s]*|you[.!,\s]*|bye[.!,\s]*)$/i
+const SILENCE_ONLY_PHANTOM_RE = /^(?:thank(?:s|\s+you)(?:\s+(?:so|very)\s+much)?|you(?:'re|\s+are)\s+welcome|goodbye|good\s*bye|bye(?:\s+bye)?|see\s+you(?:\s+next\s+time)?|okay|ok|alright|uh\s*huh|mm+|mm-hmm|mhm+|hmm+|hym+|hymn|hm+|um+|uh+|ah+|oh+|huh|you)[.!,\s]*$/i
+const SPANISH_PORTUGUESE_FUNCTION_RE = /\b(?:porque|entonces|gracias|obrigado|obrigada|você|vous|nous|merci|bonjour|buenos|buenas|señor|seigneur|iglesia|igreja|palabras|capítulo|versículo)\b/i
+
+/**
+ * Prevents multilingual Cohere/Whisper decoders from emitting foreign-language drift or
+ * YouTube/broadcast phantom silence hallucinations when strict English mode is active.
+ * Drops standalone courtesy/filler phantom tokens ("Thank you.", "hmm", "hym") when:
+ * - partial/interim (prevents ghost flash before real speech)
+ * - VAD silent > 500ms
+ * - short (< 1.0s) or low-RMS burst
+ */
+export function filterForeignHallucinations(
+    text: string,
+    language = "en",
+    strictEnglish = true,
+    opts?: { silentMs?: number; isInterim?: boolean; durationMs?: number; lowRms?: boolean }
+): string {
+    const clean = text.trim()
+    if (!clean) return ""
+
+    if (PHANTOM_HALLUCINATION_RE.test(clean)) return ""
+    if (
+        SILENCE_ONLY_PHANTOM_RE.test(clean) &&
+        (opts?.isInterim || (opts?.silentMs ?? 0) > 500 || (opts?.durationMs !== undefined && opts.durationMs > 0 && opts.durationMs < 1000) || opts?.lowRms)
+    ) {
+        return ""
+    }
+
+    const isEnglish = !language || language === "en" || language.startsWith("en-") || language.startsWith("en_")
+    if (!isEnglish || !strictEnglish) return clean
+
+    // Reject lines containing non-Latin scripts (Cyrillic, Arabic, Devanagari, CJK, Hangul)
+    if (NON_LATIN_SCRIPT_RE.test(clean)) return ""
+
+    // Drop pure short foreign function sentences when no Latin/English anchor words exist
+    const words = clean.split(/\s+/).filter(Boolean)
+    if (words.length <= 6 && SPANISH_PORTUGUESE_FUNCTION_RE.test(clean)) {
+        return ""
+    }
+
+    return clean
+}
+
+const SENSEVOICE_BROKEN_SINGLE_RE = /^[A-Za-z]$/
+
+/**
+ * Strips SenseVoice special event/emotion tags (`<|...|>`), suppresses broken isolated-letter CTC
+ * hallucinations (e.g. `"M G ASE NO LS G M"`), and converts ALL-CAPS ITN text cleanly to sentence case.
+ */
+export function normalizeSenseVoiceText(raw: string): { text: string; isMusic: boolean; isApplause: boolean } {
+    const isMusic = /<\|(?:BGM|Music)\|>/i.test(raw)
+    const isApplause = /<\|(?:Applause|Laughter)\|>/i.test(raw)
+    let clean = raw.replace(/<\|[^|>]+\|>/g, " ").replace(/\s+/g, " ").trim()
+    if (!clean) return { text: "", isMusic, isApplause }
+
+    const tokens = clean.split(/\s+/).filter(Boolean)
+    const badSingles = tokens.filter((t) => SENSEVOICE_BROKEN_SINGLE_RE.test(t) && !/^(?:a|i)$/i.test(t)).length
+    if ((tokens.length === 1 && badSingles === 1) || (tokens.length >= 2 && badSingles >= 2 && badSingles / tokens.length >= 0.4)) {
+        return { text: "", isMusic, isApplause }
+    }
+
+    const letters = clean.replace(/[^A-Za-z]/g, "")
+    const upperCount = clean.replace(/[^A-Z]/g, "").length
+    if (letters.length >= 2 && upperCount / letters.length > 0.75) {
+        clean = clean.toLowerCase().replace(/^([^\p{L}]*)(\p{L})/u, (_, p, c) => `${p}${c.toUpperCase()}`)
+        clean = clean.replace(/([.!?]\s+)(\p{L})/gu, (_, p, c) => `${p}${c.toUpperCase()}`)
+        clean = clean.replace(/\bi\b/g, "I")
+    }
+    return { text: clean, isMusic, isApplause }
+}
+
+const BIBLICAL_WHISPER_PROMPT =
+    "Genesis, Exodus, Leviticus, Numbers, Deuteronomy, Joshua, Judges, Ruth, Samuel, Kings, Chronicles, Ezra, Nehemiah, Esther, Job, Psalms, Proverbs, Ecclesiastes, Song of Solomon, Isaiah, Jeremiah, Lamentations, Ezekiel, Daniel, Hosea, Joel, Amos, Obadiah, Jonah, Micah, Nahum, Habakkuk, Zephaniah, Haggai, Zechariah, Malachi, Matthew, Mark, Luke, John, Acts, Romans, Corinthians, Galatians, Ephesians, Philippians, Colossians, Thessalonians, Timothy, Titus, Philemon, Hebrews, James, Peter, Jude, Revelation, Jesus Christ, Holy Spirit, Hallelujah, Amen."
+
+/**
+ * Encodes mono Float32Array [-1..1] audio as a standard 16-bit PCM RIFF/WAVE Buffer.
+ */
+export function encodePcm16WavBuffer(samples: Float32Array, sampleRate = SAMPLE_RATE): Buffer {
+    const dataBytes = samples.length * 2
+    const buf = Buffer.allocUnsafe(44 + dataBytes)
+    buf.write("RIFF", 0, 4, "ascii")
+    buf.writeUInt32LE(36 + dataBytes, 4)
+    buf.write("WAVE", 8, 4, "ascii")
+    buf.write("fmt ", 12, 4, "ascii")
+    buf.writeUInt32LE(16, 16)
+    buf.writeUInt16LE(1, 20)
+    buf.writeUInt16LE(1, 22)
+    buf.writeUInt32LE(sampleRate, 24)
+    buf.writeUInt32LE(sampleRate * 2, 28)
+    buf.writeUInt16LE(2, 32)
+    buf.writeUInt16LE(16, 34)
+    buf.write("data", 36, 4, "ascii")
+    buf.writeUInt32LE(dataBytes, 40)
+
+    let offset = 44
+    for (let i = 0; i < samples.length; i++) {
+        const clamped = Math.max(-1, Math.min(1, samples[i] || 0))
+        buf.writeInt16LE(clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767), offset)
+        offset += 2
+    }
+    return buf
+}
+
+export function buildWhisperPrompt(keyterms: string[], previousTail = ""): string {
+    const tail = previousTail.trim().slice(-180)
+    const custom = keyterms.slice(0, 28).join(", ")
+    return [custom, BIBLICAL_WHISPER_PROMPT, tail].filter(Boolean).join(" ").slice(0, 720)
+}
+
+const SCRIPTURE_CUE_HINT_RE =
+    /\b(?:chapter|chap|ch\.?|verse|verses|ver|ves|vs|psalm|psalms|genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|ezra|nehemiah|esther|job|proverbs|ecclesiastes|song|isaiah|jeremiah|lamentations|ezekiel|daniel|hosea|joel|amos|obadiah|jonah|micah|nahum|habakkuk|zephaniah|haggai|zechariah|malachi|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|philemon|hebrews|james|peter|jude|revelation|continue|next|previous|go\s+back|back\s+up|keep\s+reading|read\s+on)\b|\d+\s*[:]\s*\d+/i
+
+/**
+ * Fast microsecond heuristic identifying partials that likely carry a Bible reference,
+ * verse/chapter jump, or reading-navigation command so live lag shedding prioritizes them.
+ */
+export function hasScriptureOrNavCue(text: string): boolean {
+    const clean = (text || "").trim()
+    if (!clean) return false
+    if (SCRIPTURE_CUE_HINT_RE.test(clean)) return true
+    return clean.split(/\s+/).length <= 5 && /\b\d{1,3}\b/.test(clean)
 }

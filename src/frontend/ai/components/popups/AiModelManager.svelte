@@ -6,10 +6,8 @@
     import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
     import MaterialDropdown from "../../../components/inputs/MaterialDropdown.svelte"
     import { ai, popupData } from "../../../stores"
-    import { resolveSttEngine } from "../../stt/stt"
     import LlmFiles from "./LlmFiles.svelte"
     import LlmOptions from "./LlmOptions.svelte"
-    import NemotronOptions from "./NemotronOptions.svelte"
 
     const mode = $popupData.mode
     popupData.set({})
@@ -32,10 +30,12 @@
     }
 
     const sttEngines = [
-        { value: "nemotron", label: "Nemotron", data: "Transcribes as you speak, so references are picked up almost immediately. Supports around 40 languages." }
-        // other models in the future?
+        { value: "sherpa-parakeet-v2-en", label: "Sherpa Parakeet v2 EN (460 MB — Best CPU Accuracy + 3.7x RT)" },
+        { value: "tinyasr-en", label: "Telegram TinyASR INT4 (38 MB — Ultra-Light ~46 MB RAM)" },
+        { value: "earshot-nano-q4", label: "Cohere Nano GPU (272 MB — WebGPU)" },
+        { value: "cohere-nano-q4", label: "Cohere Nano CPU Q4 (257 MB — Multi-language CPU)" }
     ]
-    $: selectedSttEngine = sttOptions.engine || resolveSttEngine()
+    $: selectedSttEngine = sttOptions.modelVariant || "cohere-nano-q4"
 
     let showMore = false
 </script>
@@ -59,11 +59,7 @@
         <HRule title="ai.transcription" />
     {/if}
 
-    <MaterialDropdown label="ai.engine" options={sttEngines} value={selectedSttEngine} on:change={(e) => updateValue("stt.engine", e.detail)} />
-
-    {#if selectedSttEngine === "nemotron"}
-        <NemotronOptions />
-    {/if}
+    <MaterialDropdown label="ai.engine" options={sttEngines} value={selectedSttEngine} on:change={(e) => { updateValue("stt.modelVariant", e.detail); updateValue("stt.engine", String(e.detail).startsWith("earshot-") ? "earshot" : "tstt") }} />
 {/if}
 
 {#if !mode || mode === "llm"}

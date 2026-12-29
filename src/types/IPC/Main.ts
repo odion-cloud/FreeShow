@@ -12,7 +12,7 @@ import type { _store } from "../../electron/data/store"
 import type { EncoderDetection } from "../../electron/streaming/encoderDetection"
 import type { TimecodeMode } from "../../electron/timecode/timecode"
 import type { PerformanceMetrics } from "../../electron/utils/performance"
-import type { AIProviderId, AiSetupOptions, EngineStatus } from "../ai/Ai"
+import type { AiKeyId, AIProviderId, AiSetupOptions, EngineStatus } from "../ai/Ai"
 import type { SttEngineOptions } from "../ai/AiSettings"
 import type { ErrorLog, FileFolder, LessonsData, LyricSearchResult, MainFilePaths, Media, MediaCodecInfo, OS, SpotifyState, Subtitle } from "../Main"
 import type { Output } from "../Output"
@@ -198,16 +198,36 @@ export enum Main {
     // Streaming encoder
     ENCODER_DETECT = "ENCODER_DETECT",
     SET_RTMP_ENCODER = "SET_RTMP_ENCODER",
-    // AI
+    // AI (upstream)
     AI_GET_MODELS = "AI_GET_MODELS",
     AI_GET_BIN = "AI_GET_BIN",
     AI_LISTEN_START = "AI_LISTEN_START",
+    AI_LISTEN_PAUSE = "AI_LISTEN_PAUSE",
+    AI_LISTEN_RESUME = "AI_LISTEN_RESUME",
     AI_LISTEN_STOP = "AI_LISTEN_STOP",
+    AI_LISTEN_FLUSH = "AI_LISTEN_FLUSH",
+    AI_SCENE_UPDATE = "AI_SCENE_UPDATE",
     AI_AUDIO_DATA = "AI_AUDIO_DATA",
+    AI_AUDIO_LOOPBACK = "AI_AUDIO_LOOPBACK",
     AI_GET_STATUS = "AI_GET_STATUS",
     AI_SETUP = "AI_SETUP",
     AI_SET_KEY = "AI_SET_KEY",
-    AI_LLM_COMPLETE = "AI_LLM_COMPLETE"
+    AI_LLM_COMPLETE = "AI_LLM_COMPLETE",
+    AI_WS_PORT = "AI_WS_PORT",
+    AI_WIN_AUDIO_CHECK = "AI_WIN_AUDIO_CHECK",
+    AI_WIN_AUDIO_OPEN = "AI_WIN_AUDIO_OPEN",
+    AI_BIBLE_INDEX = "AI_BIBLE_INDEX",
+    AI_BIBLE_SEARCH = "AI_BIBLE_SEARCH",
+    AI_SAVE_NOTE = "AI_SAVE_NOTE",
+    AI_APPEND_TRANSCRIPT = "AI_APPEND_TRANSCRIPT",
+    AI_READ_TRANSCRIPT = "AI_READ_TRANSCRIPT",
+    AI_MODULE_STATUS = "AI_MODULE_STATUS",
+    AI_MODULE_CHECK_UPDATE = "AI_MODULE_CHECK_UPDATE",
+    AI_MODULE_INSTALL = "AI_MODULE_INSTALL",
+    AI_MODULE_UNINSTALL = "AI_MODULE_UNINSTALL",
+    AI_MODULE_START = "AI_MODULE_START",
+    AI_MODULE_STOP = "AI_MODULE_STOP",
+    AI_MODULE_OPEN_UI = "AI_MODULE_OPEN_UI"
 }
 
 export interface MainSendPayloads {
@@ -323,14 +343,34 @@ export interface MainSendPayloads {
     // Streaming encoder
     [Main.ENCODER_DETECT]: { force?: boolean } | undefined
     [Main.SET_RTMP_ENCODER]: { outputId: string; encoder: string }
-    // AI
+    // AI (upstream)
     [Main.AI_GET_MODELS]: { providerId: AIProviderId }
     [Main.AI_LISTEN_START]: { engine: string; engineOptions: SttEngineOptions }
+    [Main.AI_LISTEN_PAUSE]: { token?: number } | undefined
+    [Main.AI_LISTEN_RESUME]: { token?: number } | undefined
+    [Main.AI_LISTEN_FLUSH]: { token?: number } | undefined
+    [Main.AI_SCENE_UPDATE]: { scene: "speech" | "music_mixed" | "worship" | "crowd_reaction" | "prayer"; subLabel?: string }
     [Main.AI_AUDIO_DATA]: { buffer: Uint8Array }
+    [Main.AI_AUDIO_LOOPBACK]: undefined
     [Main.AI_GET_STATUS]: { engineId?: string; modelId?: string; customPath?: string } | undefined
     [Main.AI_SETUP]: AiSetupOptions
-    [Main.AI_SET_KEY]: { providerId: AIProviderId; key: string }
+    [Main.AI_SET_KEY]: { providerId: AiKeyId; key: string }
     [Main.AI_LLM_COMPLETE]: { providerId: AIProviderId; model: string; options: { systemPrompt?: string; prompt: string; jsonSchema?: any; temperature?: number; maxTokens?: number } }
+    [Main.AI_WS_PORT]: undefined
+    [Main.AI_WIN_AUDIO_CHECK]: undefined
+    [Main.AI_WIN_AUDIO_OPEN]: undefined
+    [Main.AI_BIBLE_INDEX]: { bibleId: string; verses: Array<{ bookNum: number; bookName: string; chapter: number; verse: number; text: string }> }
+    [Main.AI_BIBLE_SEARCH]: { bibleId: string; query: string; contextBook?: string; contextChapter?: number; limit?: number }
+    [Main.AI_SAVE_NOTE]: { title: string; content: string }
+    [Main.AI_APPEND_TRANSCRIPT]: { text: string; reset?: boolean }
+    [Main.AI_READ_TRANSCRIPT]: undefined
+    [Main.AI_MODULE_STATUS]: undefined
+    [Main.AI_MODULE_CHECK_UPDATE]: undefined
+    [Main.AI_MODULE_INSTALL]: undefined
+    [Main.AI_MODULE_UNINSTALL]: { deleteModels?: boolean } | undefined
+    [Main.AI_MODULE_START]: undefined
+    [Main.AI_MODULE_STOP]: undefined
+    [Main.AI_MODULE_OPEN_UI]: undefined
 }
 
 export interface MainReturnPayloads {
@@ -442,13 +482,29 @@ export interface MainReturnPayloads {
     [Main.FFMPEG_DOWNLOAD]: Promise<{ success: boolean; error?: string }>
     // Streaming encoder
     [Main.ENCODER_DETECT]: Promise<EncoderDetection>
-    // AI
+    // AI (upstream)
     [Main.AI_GET_BIN]: Promise<{ path: string; name: string; size: number }[]>
     [Main.AI_LISTEN_START]: Promise<{ started: boolean; error?: string }>
+    [Main.AI_AUDIO_LOOPBACK]: Promise<{ rawPcm16?: Uint8Array; cleanPcm16?: Uint8Array; sampleRate: number; durationMs?: number; health?: import("../ai/AiSettings").AudioHealthMetrics }>
     [Main.AI_GET_STATUS]: Promise<{ [key: string]: EngineStatus }>
     [Main.AI_SETUP]: Promise<boolean>
     [Main.AI_SET_KEY]: Promise<boolean>
     [Main.AI_LLM_COMPLETE]: Promise<{ text: string; error?: string; code?: string; retryAfter?: number }>
+    [Main.AI_WS_PORT]: Promise<number>
+    [Main.AI_WIN_AUDIO_CHECK]: Promise<{ supported: boolean; enhancementsLikely: boolean; detail: string }>
+    [Main.AI_WIN_AUDIO_OPEN]: Promise<boolean>
+    [Main.AI_BIBLE_INDEX]: Promise<{ indexed: boolean; count: number }>
+    [Main.AI_BIBLE_SEARCH]: Promise<Array<{ ref: string; bookName: string; chapter: number; verse: number; score: number; confidence: number; isExactPhrase: boolean }>>
+    [Main.AI_SAVE_NOTE]: Promise<{ ok: boolean; filePath?: string; error?: string }>
+    [Main.AI_APPEND_TRANSCRIPT]: Promise<{ ok: boolean; filePath?: string }>
+    [Main.AI_READ_TRANSCRIPT]: Promise<{ text: string; filePath?: string }>
+    [Main.AI_MODULE_STATUS]: Promise<import("../../electron/ai/setup/SmartModuleManager").SmartModuleStatus>
+    [Main.AI_MODULE_CHECK_UPDATE]: Promise<import("../../electron/ai/setup/SmartModuleManager").SmartModuleUpdateCheck>
+    [Main.AI_MODULE_INSTALL]: Promise<{ ok: boolean; status?: import("../../electron/ai/setup/SmartModuleManager").SmartModuleStatus; error?: string }>
+    [Main.AI_MODULE_UNINSTALL]: Promise<{ ok: boolean; status?: import("../../electron/ai/setup/SmartModuleManager").SmartModuleStatus; error?: string }>
+    [Main.AI_MODULE_START]: Promise<{ ok: boolean; status?: import("../../electron/ai/setup/SmartModuleManager").SmartModuleStatus; error?: string }>
+    [Main.AI_MODULE_STOP]: Promise<{ ok: boolean }>
+    [Main.AI_MODULE_OPEN_UI]: Promise<{ ok: boolean; url: string }>
 }
 
 ///////////

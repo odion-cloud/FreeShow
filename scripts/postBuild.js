@@ -55,7 +55,7 @@ async function copyPublicFolderAndMinify(folderPath, destinationPath) {
         // if (/\.html$/.exec(curPath)) return minifyHTML(curPath, newPath)
         // if (/\.css$/.exec(curPath)) return minifyCSS(curPath, newPath)
 
-        if (/\.png|\.ico|\.icns|\.html|\.css|\.ttf|\.woff|\.woff2|\.json|\.svg|\.exe$/.exec(curPath)) {
+        if (/\.(png|ico|icns|html|css|ttf|woff|woff2|json|svg|exe|mjs|wasm|onnx|ort|bin|data|tflite|txt)$/i.exec(curPath)) {
             const fileContent = readFileSync(curPath)
             writeFileSync(newPath, fileContent)
         }

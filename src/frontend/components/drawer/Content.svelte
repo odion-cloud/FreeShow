@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { drawerTabsData } from "../../stores"
+    import { drawerTabsData, smartModuleState } from "../../stores"
     import T from "../helpers/T.svelte"
     import MaterialButton from "../inputs/MaterialButton.svelte"
     import Audio from "./audio/Audio.svelte"
@@ -15,6 +15,8 @@
     import Templates from "./pages/Templates.svelte"
     import Variables from "./pages/Variables.svelte"
     import Timers from "./timers/Timers.svelte"
+    import AIContent from "./ai/AIContent.svelte"
+    import SmartModuleInstallGate from "../ai/SmartModuleInstallGate.svelte"
 
     export let id: string
     export let searchValue: string
@@ -63,6 +65,12 @@
         <Templates {active} {searchValue} />
     {:else if id === "scripture"}
         <Scripture {active} bind:searchValue />
+    {:else if id === "ai"}
+        {#if $smartModuleState.installed}
+            <AIContent />
+        {:else}
+            <SmartModuleInstallGate compact />
+        {/if}
     {:else if id === "calendar"}
         <Calendar {active} {searchValue} />
     {:else if id === "functions"}

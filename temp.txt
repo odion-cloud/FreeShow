@@ -1,0 +1,53 @@
+still in step 1 our step one is not perfect yet need when user talk for long and stop it take long time to process them before start by the time he comebac the user send other word did not capture so let fix that loong word suppose to br decode batch or split the audio batch by batch so it can be fast so far sensevoice is still good accurate than the other model, question for you dont you think we need a large model that can handle strong accuracy expsecially when the user is not speecking clearer english you know they are english some user speck , current nemo is the worst accuracy so bad, we are using moon shine tiny is there a better version , what about sense voice is there a much better verson here is model we use 
+we need to learn alot from here https://www.modelscope.cn/studios/iic/SenseVoice
+
+https://www.modelscope.cn/studios/iic/SenseVoice
+
+https://www.funasr.com/#/
+
+https://github.com/modelscope/FunASR
+
+Repo
+
+SenseVoice: multilingual speech understanding model
+
+FunASR: fundamental speech recognition toolkit
+
+
+
+you see they is more to learn from he need to , it has to be fast and understand deep languages and deep english and more accuracy much decoding speed or can to better performance that the others.
+
+
+here is what my freind said about this 
+Our new 3-State VAD architecture (LISTENING → SPEAKING → PROCESSING) is working beautifully for short sentences, but live testing revealed a critical bottleneck with continuous speech.
+
+The Problem:
+When a speaker talks continuously for 15+ seconds without taking a breath, our VAD buffer just keeps growing. When they finally stop, the engine has to process a massive 15-second audio chunk all at once. This causes a massive processing spike, UI lag, and sometimes causes the system to drop the next incoming audio sequence.
+
+My Hypothesis:
+We need some form of 'Dynamic Chunking' or 'Max-Duration Flushing' so that the engine doesn't choke on long speeches.
+
+Your Task 1: The Model Swap (Terminal Operations)
+Before researching, please use your terminal tools to upgrade our Moonshine model.
+
+Move the old Tiny model out: Move C:\laragon\www\FreeShow\models\voice_models\sherpa\moonshine\sherpa-onnx-moonshine-tiny-en-int8 to C:\Users\Windows\Documents\models\moonshine\
+
+Copy the new Base model in: Copy C:\Users\Windows\Documents\models\moonshine\sherpa-onnx-moonshine-base-en-int8 to C:\laragon\www\FreeShow\models\voice_models\sherpa\moonshine\
+
+Update server.py and SherpaASR.ts to point to this new -base- directory.
+
+Your Task 2: Architectural Research
+I need you to research how the industry leaders handle continuous speech without choking. Please review these specific architectures, as our SenseVoice model is based on them:
+
+https://www.modelscope.cn/studios/iic/SenseVoice
+
+https://www.funasr.com/#/
+
+https://github.com/modelscope/FunASR
+
+Look at how FunASR and SenseVoice handle long-form audio streams, buffer management, and continuous decoding.
+
+Your Task 3: Propose and Implement
+Based on your research of FunASR, propose a plan to fix the VAD logic in our server.py. How can we ensure the models (SenseVoice, Moonshine, NeMo) remain lightning-fast and highly accurate even when a pastor speaks non-stop for a minute?
+
+Once you have formulated the best architectural plan based on those docs, please rewrite server.py to implement it!

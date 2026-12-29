@@ -70,6 +70,8 @@ export const _updaters = {
             return replaceEmptyValues(data, { name: getProjectName(data.parent), created: Date.now(), modified: Date.now(), used: Date.now() })
         },
         select: (id: string, { data }: any, initializing: boolean) => {
+            if (data.open === false) return
+
             activeProject.set(id)
 
             // remove active show index
@@ -411,7 +413,7 @@ export const _updaters = {
 
             // don't open when importing lots of songs
             // if (data.open !== false)
-            if (!get(focusMode)) {
+            if (data.open !== false && !get(focusMode)) {
                 activeShow.set(showRef)
                 activeEdit.set({ type: "show", slide: 0, items: [], showId: showRef.id })
             }
@@ -429,9 +431,9 @@ export const _updaters = {
                 return a
             })
 
-            // open selected drawer tab
+            // open selected drawer tab only when navigating/opening interactively
             const activeCategory = get(drawerTabsData).shows?.activeSubTab
-            if (activeCategory !== "all" && activeCategory !== "unlabeled") {
+            if (data.open !== false && activeCategory !== "all" && activeCategory !== "unlabeled") {
                 drawerTabsData.update((a) => {
                     a.shows = { enabled: true, activeSubTab: data.data.category }
                     return a

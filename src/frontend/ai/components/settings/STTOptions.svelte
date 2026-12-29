@@ -57,7 +57,7 @@
     // const sttEngines = {
     //     nemotron: { label: "Nemotron" }
     // }
-    $: selectedEngine = $ai.stt?.engine || resolveSttEngine()
+    $: selectedEngine = resolveSttEngine()
 </script>
 
 <Title label="ai.transcription" icon="microphone" />

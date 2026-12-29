@@ -1,6 +1,10 @@
 <script lang="ts">
+    import SmartModelsTab from "../../ai/components/settings/SmartModelsTab.svelte"
     import SmartSettings from "../../ai/components/settings/SmartSettings.svelte"
-    import { dictionary, settingsTab } from "../../stores"
+    import SmartTabs from "../../ai/components/settings/SmartTabs.svelte"
+    import SmartModuleInstallGate from "../ai/SmartModuleInstallGate.svelte"
+    import { smartSettingsTab } from "../../ai/components/settings/smartSettingsState"
+    import { dictionary, settingsTab, smartModuleState } from "../../stores"
     import { translateText } from "../../utils/language"
     import Icon from "../helpers/Icon.svelte"
     import MaterialButton from "../inputs/MaterialButton.svelte"
@@ -99,7 +103,16 @@
         {:else if tabId === "theme"}
             <Theme />
         {:else if tabId === "ai"}
-            <SmartSettings />
+            {#if $smartModuleState.installed}
+                <SmartTabs />
+                {#if $smartSettingsTab === "models"}
+                    <SmartModelsTab />
+                {:else}
+                    <SmartSettings />
+                {/if}
+            {:else}
+                <SmartModuleInstallGate />
+            {/if}
         {:else if tabId === "other"}
             <Other />
         {/if}

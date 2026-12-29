@@ -1,5 +1,27 @@
-export type AIProviderId = "ollama" | "anthropic" | "openai" | "google"
-export type AiFeatureState = "starting" | "listening" | "stopped" | "error" | "llm_paused"
+export type AIProviderId = "local_llama" | "ollama" | "anthropic" | "openai" | "google"
+export type AiKeyId = AIProviderId | "deepgram" | "speechmatics" | "assemblyai" | "elevenlabs" | "groq"
+export type AiFeatureState = "starting" | "listening" | "paused" | "stopped" | "error" | "llm_paused"
+export type SanctuaryScene = "speech" | "music_mixed" | "worship" | "crowd_reaction" | "prayer"
+
+export interface SceneMeta {
+    scene: SanctuaryScene
+    confidence: number
+    subLabel?: string
+    crowdCount: number
+    speakerMatch?: number
+    changedAt: number
+}
+
+export interface DetectionQueueItem {
+    id: string
+    kind: "scripture" | "point"
+    rawText: string
+    polishedText: string
+    scriptures: string[]
+    origin: "live" | "note" | "quote"
+    timestamp: number
+    confidence: number
+}
 
 export interface AiFeatureStatus {
     state: AiFeatureState
@@ -15,6 +37,7 @@ export interface MatchResult {
     scriptureMatchType?: "content"
     scriptureTranslation?: string
     scriptureIsNewTranslation?: boolean
+    alternatives?: Array<{ content: string; label?: string; confidence?: number }>
 }
 
 export interface AiSuggestion {
@@ -26,6 +49,8 @@ export interface AiSuggestion {
     trigger?: () => void
 
     scriptureTranslation?: string
+    scriptures?: string[]
+    alternatives?: Array<{ content: string; label?: string; confidence?: number }>
 }
 
 // models

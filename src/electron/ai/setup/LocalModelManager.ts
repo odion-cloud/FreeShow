@@ -3,28 +3,31 @@ import fs from "fs"
 import path from "path"
 import type { AiSetupOptions, EngineStatus } from "../../../types/ai/Ai"
 import { createFolder, getFolderSize } from "../../utils/files"
+import { STT_MODEL_REGISTRY } from "./models/sttModelRegistry"
 
 export async function aiHandleLocalSetup(data: AiSetupOptions): Promise<boolean> {
     const { action, engineId, modelId, customPath } = data
 
     if (action === "verify") return LocalModelManager.verifyCustomPath(engineId, customPath || "")
 
-    const actions = {
-        download: () => (modelId ? LocalModelManager.downloadModel(engineId, modelId) : LocalModelManager.downloadEngine(engineId)),
+    const downloadActions = {
+        download: () => (modelId ? LocalModelManager.downloadModel(engineId, modelId) : LocalModelManager.downloadEngine(engineId, customPath)),
         cancel: () => (modelId ? LocalModelManager.cancelModelDownload(engineId, modelId) : LocalModelManager.cancelEngineDownload(engineId)),
         delete: () => (modelId ? LocalModelManager.deleteModel(engineId, modelId) : LocalModelManager.deleteEngine(engineId))
     }
 
-    return actions[action]?.() ?? false
+    return downloadActions[action]?.() ?? false
 }
 
 const BIN_DIR = path.join(app.getPath("userData"), "bin")
 
 export class LocalModelManager {
-    private static getManager(engineId: string) {
-        // require lazily to avoid circular imports when models import these helpers
-        if (engineId === "nemotron") return require("./models/nemotron").NemotronSetupManager
+    private static getManager(_engineId: string): any {
         return null
+    }
+
+    private static isSttPackage(id: string): boolean {
+        return Boolean(STT_MODEL_REGISTRY[id])
     }
 
     private static removePath(targetPath: string, isDir = false): boolean {
@@ -39,6 +42,13 @@ export class LocalModelManager {
 
     static getEngineDir = (engineId: string) => path.join(BIN_DIR, engineId)
     static getModelDir = (engineId: string) => path.join(BIN_DIR, engineId, "models")
+    static getSttPackageDir = (packageId: string) => {
+        const def = STT_MODEL_REGISTRY[packageId]
+        if (def?.binSubdir) return path.join(BIN_DIR, def.binSubdir)
+        if (packageId === "yamnet-scene") return path.join(BIN_DIR, "scene-classifier")
+        if (packageId === "wespeaker-voice-lock") return path.join(BIN_DIR, "voice-lock")
+        return path.join(BIN_DIR, "stt-models", packageId)
+    }
     static getModelPath = (engineId: string, modelId: string) => path.join(this.getModelDir(engineId), `ggml-${modelId}.bin`)
 
     static getEnginePath(engineId: string) {
@@ -47,22 +57,24 @@ export class LocalModelManager {
     }
 
     static async getStatus(engineId: string, modelId?: string, customPath?: string): Promise<EngineStatus> {
+        if (this.isSttPackage(engineId)) {
+            const { SttModelSetupManager } = require("./models/sttModels")
+            if (!SttModelSetupManager.isPlatformSupported(engineId)) {
+                return { ready: false, unsupported: true, error: `${engineId} is not supported on this platform` }
+            }
+            const pkgDir = this.getSttPackageDir(engineId)
+            const tsttDir = this.getEngineDir("tstt")
+            const integrity = await SttModelSetupManager.checkModelReady(engineId, pkgDir, tsttDir)
+            if (integrity === "ok") return { ready: true, localPath: pkgDir }
+            return { ready: false, error: `The local model is ${integrity}` }
+        }
+
         const manager = this.getManager(engineId)
         if (!manager) return { ready: false }
 
         if (modelId) {
             const modelPath = customPath || this.getModelPath(engineId, modelId)
             return { ready: await manager.verifyModel?.(modelPath), localPath: modelPath }
-        }
-
-        if (engineId === "nemotron") {
-            if (manager.isPlatformSupported && !manager.isPlatformSupported()) {
-                return { ready: false, unsupported: true, error: "Nemotron transcription is not supported on this platform" }
-            }
-            const modelDir = this.getModelDir(engineId)
-            const integrity = await manager.checkIntegrity(modelDir)
-            if (integrity === "ok") return { ready: true, localPath: modelDir }
-            return { ready: false, error: `The local model is ${integrity}` }
         }
 
         const enginePath = customPath || this.getEnginePath(engineId)
@@ -74,12 +86,24 @@ export class LocalModelManager {
         return Boolean(manager && customPath && (await manager.verifyEngine(customPath)))
     }
 
-    static async downloadEngine(engineId: string) {
+    static async downloadEngine(engineId: string, modeHint?: string) {
+        if (this.isSttPackage(engineId)) {
+            const { SttModelSetupManager } = require("./models/sttModels")
+            if (!SttModelSetupManager.isPlatformSupported(engineId)) return false
+            const result = await SttModelSetupManager.downloadModelPackage(
+                engineId,
+                this.getSttPackageDir(engineId),
+                this.getEngineDir("tstt"),
+                modeHint
+            )
+            return result?.ok === true
+        }
+
         const manager = this.getManager(engineId)
         if (!manager) return false
         if (manager.isPlatformSupported && !manager.isPlatformSupported()) return false
 
-        const outputFolder = engineId === "nemotron" ? this.getModelDir(engineId) : this.getEngineDir(engineId)
+        const outputFolder = this.getEngineDir(engineId)
         createFolder(outputFolder)
 
         const result = await manager.downloadEngine(outputFolder)
@@ -87,6 +111,11 @@ export class LocalModelManager {
     }
 
     static cancelEngineDownload(engineId: string) {
+        if (this.isSttPackage(engineId)) {
+            const { SttModelSetupManager } = require("./models/sttModels")
+            SttModelSetupManager.cancelDownload(engineId)
+            return true
+        }
         this.getManager(engineId)?.cancelEngineDownload()
         return true
     }
@@ -108,9 +137,10 @@ export class LocalModelManager {
     }
 
     static deleteModel = (engineId: string, modelId: string) => this.removePath(this.getModelPath(engineId, modelId))
-    static deleteEngine = (engineId: string) => this.removePath(this.getEngineDir(engineId), true)
+    static deleteEngine = (engineId: string) =>
+        this.removePath(this.isSttPackage(engineId) ? this.getSttPackageDir(engineId) : this.getEngineDir(engineId), true)
 
-    private static ENGINES = ["nemotron", "sherpa-onnx"]
+    private static ENGINES = ["nemotron", "sherpa-onnx", "tstt", "stt-models", "brain-runtime"]
     static async getDownloadedBinFiles() {
         const files = this.ENGINES.map((engineFolder) => {
             const filePath = path.join(BIN_DIR, engineFolder)

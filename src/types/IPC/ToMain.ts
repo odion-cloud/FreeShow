@@ -79,8 +79,28 @@ export interface ToMainSendPayloads {
     [ToMain.OPEN_FILE2]: { channel: string; id: string; files: string[]; content: { [key: string]: string } }
     [ToMain.RECEIVE_MIDI2]: { id: string; values: any; type: "noteon" | "noteoff" | "control" }
     // AI
-    [ToMain.AI_STATUS]: { state: "listening" | "stopped" | "error"; message?: string }
-    [ToMain.AI_TRANSCRIPT]: { text: string; interim?: boolean; startMs?: number; endMs?: number; language?: string; music?: boolean; utteranceEnd?: boolean; confidence?: number; glue?: boolean }
+    [ToMain.AI_STATUS]: {
+        state: "listening" | "paused" | "stopped" | "error"
+        message?: string
+        vadState?: "listening" | "speaking" | "processing"
+        scene?: "speech" | "music_mixed" | "worship" | "crowd_reaction" | "prayer"
+        sceneSubLabel?: string
+        audioHealth?: import("../ai/AiSettings").AudioHealthMetrics
+    }
+    [ToMain.AI_TRANSCRIPT]: {
+        text: string
+        interim?: boolean
+        startMs?: number
+        endMs?: number
+        language?: string
+        music?: boolean
+        crowdReaction?: boolean
+        prayer?: boolean
+        utteranceEnd?: boolean
+        confidence?: number
+        glue?: boolean
+        emittedAt?: number
+    }
     [ToMain.HID_DATA]: { path?: string; data: number[] }
 }
 

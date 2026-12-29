@@ -70,11 +70,9 @@ export const UNIT_WORDS: Record<string, number> = {
     zeven: 7,
     negen: 9,
 
-    // Norwegian
-    en: 1,
+    // Norwegian (note standalone "en"/"to" are handled contextually in numbers.ts so English "to" and Spanish/French "en" don't become "1"/"2")
     én: 1,
     ett: 1,
-    to: 2,
     fire: 4,
     fem: 5,
     seks: 6,

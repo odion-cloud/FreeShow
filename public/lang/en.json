@@ -308,6 +308,8 @@
         "_title_calendar": "Events",
         "settings": "Settings",
         "_title_settings": "Settings",
+        "ai": "Smart",
+        "_title_ai": "Smart Assistant & Notes",
         "_title_display": "Present",
         "_title_display_stop": "Stop presentation",
         "again_confirm": "Click again to confirm"
@@ -442,6 +444,13 @@
         "triggers": "Triggers",
         "templates": "Templates",
         "web": "Web",
+        "ai": "Smart Queue",
+        "ai_settings": "Smart Settings",
+        "ai_auto_scripture": "Auto-Scripture Detection",
+        "ai_auto_notes": "Real-time Sermon Summarizer",
+        "ai_auto_advance": "Automatic Slide Advancement",
+        "ai_live_captions": "Live Stage Captions",
+        "ai_global_orb": "Show Floating Voice Orb",
         "search_tip": "Drawer content search"
     },
     "category": {

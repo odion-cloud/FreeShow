@@ -1,5 +1,5 @@
 <script lang="ts">
-    import AiFloating from "./ai/components/floating/AiFloating.svelte"
+    import { onMount } from "svelte"
     import { customActionActivation } from "./components/actions/actions"
     import DrawTabs from "./components/draw/DrawTabs.svelte"
     import Navigation from "./components/edit/Navigation.svelte"
@@ -11,16 +11,26 @@
     import Preview from "./components/output/preview/Preview.svelte"
     import SettingsTabs from "./components/settings/SettingsTabs.svelte"
     import Projects from "./components/show/Projects.svelte"
+    import AISidebar from "./components/ai/AISidebar.svelte"
+    import SmartModuleInstallGate from "./components/ai/SmartModuleInstallGate.svelte"
+    import { refreshSmartModuleState } from "./ai/components/settings/smartSettingsState"
     import Show from "./components/show/Show.svelte"
     import ShowTools from "./components/show/ShowTools.svelte"
     import StageLayouts from "./components/stage/StageLayouts.svelte"
     import Resizeable from "./components/system/Resizeable.svelte"
     import Timeline from "./components/timeline/Timeline.svelte"
-    import { activeEdit, activePage, activeProfile, activeProject, activeShow, activeStage, ai, currentWindow, editMode, focusMode, loaded, os, projectView, resized, showChangeProfileMenu, showsCache, special } from "./stores"
+    import SmartSession from "./components/ai/SmartSession.svelte"
+    import SuperSmartOverlay from "./ai/components/SuperSmartOverlay.svelte"
+    import { activeEdit, activePage, activeProfile, activeProject, activeShow, activeStage, ai, currentWindow, editMode, focusMode, loaded, os, projectView, resized, showChangeProfileMenu, showsCache, smartModuleState, special } from "./stores"
     import { DEFAULT_WIDTH } from "./utils/common"
 
     $: page = $activePage
     $: isWindows = !$currentWindow && $os.platform === "win32"
+    $: smartInstalled = $smartModuleState.installed
+
+    onMount(() => {
+        void refreshSmartModuleState()
+    })
 
     let previousId = ""
     $: if ($activeShow?.id !== previousId) showOpened()
@@ -38,23 +48,27 @@
         <Top {isWindows} />
     {/if}
     <div class="row">
-        <Resizeable id="leftPanel">
-            <div class="left">
-                {#if page === "show"}
-                    {#key $activeProfile}
-                        <Projects />
-                    {/key}
-                {:else if page === "edit"}
-                    <Navigation />
-                {:else if page === "stage"}
-                    <StageLayouts />
-                {:else if page === "draw"}
-                    <DrawTabs />
-                {:else if page === "settings"}
-                    <SettingsTabs />
-                {/if}
-            </div>
-        </Resizeable>
+        {#if !(page === "ai" && !smartInstalled)}
+            <Resizeable id="leftPanel">
+                <div class="left">
+                    {#if page === "show"}
+                        {#key $activeProfile}
+                            <Projects />
+                        {/key}
+                    {:else if page === "edit"}
+                        <Navigation />
+                    {:else if page === "stage"}
+                        <StageLayouts />
+                    {:else if page === "draw"}
+                        <DrawTabs />
+                    {:else if page === "settings"}
+                        <SettingsTabs />
+                    {:else if page === "ai"}
+                        <AISidebar />
+                    {/if}
+                </div>
+            </Resizeable>
+        {/if}
 
         <div class="center">
             {#if page === "show"}
@@ -71,6 +85,12 @@
                 <LazyLoad component={() => import("./components/settings/Settings.svelte")} show={page === "settings"} />
             {:else if page === "stage"}
                 <LazyLoad component={() => import("./components/stage/StageLayout.svelte")} show={page === "stage"} />
+            {:else if page === "ai"}
+                {#if smartInstalled}
+                    <LazyLoad component={() => import("./components/ai/AILayout.svelte")} show={page === "ai"} />
+                {:else}
+                    <SmartModuleInstallGate />
+                {/if}
             {/if}
         </div>
 
@@ -116,8 +136,8 @@
         </Resizeable>
     {/if}
 
-    {#if $loaded && (page === "show" || page === "edit")}
-        <LazyLoad component={() => import("./components/drawer/Drawer.svelte")} show={$loaded && (page === "show" || page === "edit")} />
+    {#if $loaded && (page === "show" || page === "edit" || (page === "ai" && smartInstalled))}
+        <LazyLoad component={() => import("./components/drawer/Drawer.svelte")} show={$loaded && (page === "show" || page === "edit" || (page === "ai" && smartInstalled))} />
     {/if}
 
     {#if $showChangeProfileMenu && $activeProfile !== null}
@@ -125,8 +145,9 @@
     {/if}
 
     <ChatWidget />
-    {#if $ai.enabled}
-        <AiFloating />
+    {#if $ai.enabled && smartInstalled}
+        <SmartSession />
+        <SuperSmartOverlay />
     {/if}
 
     <Tipbar />
