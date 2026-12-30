@@ -149,7 +149,7 @@ export class RustSmartBridge implements TranscriptionDriver {
                 }
                 break
             case "interim":
-                this.onInterim?.(String(ev.text || ""))
+                this.onInterim?.(String(ev.text || ""), typeof ev.lockedPrefix === "string" ? ev.lockedPrefix : undefined)
                 break
             case "vad":
                 if (ev.vadState === "listening" || ev.vadState === "speaking" || ev.vadState === "processing") {

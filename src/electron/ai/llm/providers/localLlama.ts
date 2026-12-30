@@ -9,9 +9,56 @@ import type { LLMCompletionOptions } from "../../../../types/ai/Ai"
 import { STT_MODEL_REGISTRY } from "../../setup/models/sttModelRegistry"
 import type { ModelOption } from "./APIProvider"
 
-export const DEFAULT_BRAIN_MODEL_ID = "brain-qwen25-05b"
+export const DEFAULT_BRAIN_MODEL_ID = "brain-lfm25-350m"
 const IDLE_SHUTDOWN_MS = 10 * 60 * 1000
 const STARTUP_TIMEOUT_MS = 20000
+const RUST_SMART_PORT = 5520
+
+async function tryRustBrainComplete(modelId: string, options: LLMCompletionOptions): Promise<string | null> {
+    return new Promise((resolve) => {
+        const payload = JSON.stringify({
+            model: modelId,
+            systemPrompt: options.systemPrompt,
+            prompt: options.prompt,
+            jsonSchema: options.jsonSchema,
+            temperature: options.temperature ?? 0.15,
+            maxTokens: options.maxTokens ?? 1024
+        })
+        const req = http.request(
+            {
+                hostname: "127.0.0.1",
+                port: RUST_SMART_PORT,
+                path: "/brain/complete",
+                method: "POST",
+                timeout: 45000,
+                headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
+            },
+            (res) => {
+                const chunks: Buffer[] = []
+                res.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)))
+                res.on("end", () => {
+                    if ((res.statusCode || 0) >= 200 && (res.statusCode || 0) < 300) {
+                        try {
+                            const data = JSON.parse(Buffer.concat(chunks).toString("utf8"))
+                            if (data?.ok && typeof data.text === "string" && data.text.trim()) {
+                                resolve(stripThinkTags(data.text))
+                                return
+                            }
+                        } catch {}
+                    }
+                    resolve(null)
+                })
+            }
+        )
+        req.on("timeout", () => {
+            req.destroy()
+            resolve(null)
+        })
+        req.on("error", () => resolve(null))
+        req.write(payload)
+        req.end()
+    })
+}
 
 function getBinDir(): string {
     const userData = typeof app?.getPath === "function" ? app.getPath("userData") : os.tmpdir()
@@ -219,7 +266,7 @@ class LocalLlamaRuntime {
             throw new Error("Local Tiny Brain runtime is not installed yet. Download a Brain model in Settings -> Smart -> Models.")
         }
 
-        const candidateIds = [requestedModelId, DEFAULT_BRAIN_MODEL_ID, ...Object.values(STT_MODEL_REGISTRY).filter((d) => d.runtime === "brain").map((d) => d.id)].filter(Boolean) as string[]
+        const candidateIds = [requestedModelId, DEFAULT_BRAIN_MODEL_ID, "brain-qwen3-06b", "brain-qwen25-05b", ...Object.values(STT_MODEL_REGISTRY).filter((d) => d.runtime === "brain").map((d) => d.id)].filter(Boolean) as string[]
         for (const id of candidateIds) {
             const ggufPath = path.join(getBrainModelDir(id), "model.gguf")
             if (isBrainPackageReady(id, getBrainModelDir(id))) {
@@ -249,7 +296,11 @@ class LocalLlamaRuntime {
         const bootPromise = (async () => {
             this.stop()
             const runtimeDir = path.dirname(exePath)
-            const hasGpuBackend = process.platform === "darwin" || fs.existsSync(path.join(runtimeDir, "ggml-vulkan.dll")) || fs.existsSync(path.join(runtimeDir, "libggml-vulkan.so"))
+            const hasGpuBackend =
+                process.platform === "darwin" ||
+                fs.existsSync(path.join(runtimeDir, "ggml-cuda.dll")) ||
+                fs.existsSync(path.join(runtimeDir, "ggml-vulkan.dll")) ||
+                fs.existsSync(path.join(runtimeDir, "libggml-vulkan.so"))
 
             try {
                 return await this.spawnWithLayers(exePath, modelPath, modelId, hasGpuBackend ? 99 : 0)
@@ -360,7 +411,12 @@ class LocalLlamaProvider {
     }
 
     async complete(_apiKey: string, model: string, options: LLMCompletionOptions): Promise<string> {
-        const { port, modelId } = await runtime.ensureRunning(model)
+        const resolvedModel = model && model !== "brain-qwen25-15b" ? model : DEFAULT_BRAIN_MODEL_ID
+        // Prefer native Rust FreeShow Smart Brain runtime first (GPU-aware + bounded CPU)
+        const rustResult = await tryRustBrainComplete(resolvedModel, options)
+        if (rustResult) return rustResult
+
+        const { port, modelId } = await runtime.ensureRunning(resolvedModel)
         const body = buildLocalLlamaCompletionBody(modelId, options)
 
         try {

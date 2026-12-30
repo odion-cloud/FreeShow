@@ -9,6 +9,7 @@ export type SuperSmartReflexCommand =
     | { kind: "open_show"; query: string; playFirstSlide: boolean; dedupKey: string }
     | { kind: "open_tab"; tab: DrawerTabIds | "notes"; label: string; dedupKey: string }
     | { kind: "record_point"; projectLive: boolean; dedupKey: string }
+    | { kind: "timer_control"; action: "start" | "stop" | "reset"; dedupKey: string }
 
 export interface ShowCandidate {
     id: string
@@ -109,6 +110,16 @@ export function parseSuperSmartReflex(rawText: string): SuperSmartReflexCommand 
     if (RECORD_POINT_RE.test(clean)) {
         const projectLive = /\b(?:put|project|display)\b/i.test(clean)
         return { kind: "record_point", projectLive, dedupKey: `record_point:${projectLive ? "live" : "save"}` }
+    }
+
+    if (/\b(?:start|begin|resume)\s+(?:the\s+)?(?:timer|countdown)\b/i.test(clean)) {
+        return { kind: "timer_control", action: "start", dedupKey: "timer:start" }
+    }
+    if (/\b(?:stop|pause)\s+(?:the\s+)?(?:timer|countdown)\b/i.test(clean)) {
+        return { kind: "timer_control", action: "stop", dedupKey: "timer:stop" }
+    }
+    if (/\breset\s+(?:the\s+)?(?:timer|countdown)\b/i.test(clean)) {
+        return { kind: "timer_control", action: "reset", dedupKey: "timer:reset" }
     }
 
     const tabMatch = clean.match(OPEN_TAB_RE)

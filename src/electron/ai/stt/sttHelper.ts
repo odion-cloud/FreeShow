@@ -31,7 +31,7 @@ export interface TranscriptionDriver {
 export interface DriverCallbacks {
     onSegment: (segment: TranscriberSegment) => void
     onError: (message: string) => void
-    onInterim?: (text: string) => void
+    onInterim?: (text: string, lockedPrefix?: string) => void
     onVadState?: (vadState: "listening" | "speaking" | "processing") => void
     onScene?: (scene: SttScene, subLabel?: string) => void
     onAudioHealth?: (health: AudioHealthMetrics) => void

@@ -202,6 +202,22 @@ export const STT_MODEL_REGISTRY: Record<string, SttModelDefinition> = {
             }
         ]
     },
+    "brain-lfm25-350m": {
+        id: "brain-lfm25-350m",
+        name: "LiquidAI LFM2.5 350M Instruct (229 MB — Recommended Fast Brain)",
+        description: "Fast hybrid CPU/GPU local LLM (354M params, 32K ctx) built for structured JSON & sermon outlines.",
+        runtime: "brain",
+        totalBytes: 229_000_000,
+        revision: "lfm2.5-350m-q4_k_m-v1",
+        files: [
+            {
+                file: "model.gguf",
+                url: "https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/resolve/main/LFM2.5-350M-Q4_K_M.gguf",
+                sha256: "",
+                size: 229_000_000
+            }
+        ]
+    },
     "brain-qwen25-05b": {
         id: "brain-qwen25-05b",
         name: "Qwen 2.5 0.5B Instruct (Tiny Brain GGUF)",

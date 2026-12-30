@@ -165,6 +165,7 @@ let lastLlmNoteWords = 0
 let lastLlmNoteAt = 0
 let llmInFlight = false
 let lastNoteLogAt = 0
+let lockedSessionTitle: string | null = null
 let pendingTranscriptText = ""
 let pendingInstructions: string | undefined
 
@@ -182,6 +183,8 @@ export function resetLiveSummaryNotesState() {
     lastLocalNoteAt = 0
     lastLlmNoteWords = 0
     lastLlmNoteAt = 0
+    lastNoteLogAt = 0
+    lockedSessionTitle = null
     pendingTranscriptText = ""
     pendingInstructions = undefined
 }
@@ -204,9 +207,13 @@ export function scheduleLiveSummaryNotes(transcriptText: string, instructions?: 
         const latest = pendingTranscriptText
         if (!latest) return
 
-        const doc = applyNotesSectionCap(hydrateVerseQuotesSync(formatTranscriptAsTextbookNote(latest)))
+        const doc = applyNotesSectionCap(hydrateVerseQuotesSync(formatTranscriptAsTextbookNote(latest, { existingTitle: lockedSessionTitle })))
         const wordCount = doc.sourceWords
         if (wordCount < 8) return
+
+        if (doc.title && doc.title !== "Sermon Study Notes" && !lockedSessionTitle) {
+            lockedSessionTitle = doc.title
+        }
 
         lastLocalNoteWords = wordCount
         lastLocalNoteAt = Date.now()
@@ -215,6 +222,7 @@ export function scheduleLiveSummaryNotes(transcriptText: string, instructions?: 
 
         // Never wake local_llama (llama-server.exe GGUF on CPU) mid-preaching unless realtimeLlmDetection is explicitly enabled —
         // deterministic textbook notes already update in <5ms at 0% CPU, preventing 4-core CPU/RAM starvation during live STT!
+        const llm = getLLMManager()
         const curAi = get(ai)
         const isLiveListening = get(aiSttStatus)?.state === "listening"
         const isLocalBrain = (curAi?.llm?.provider || "local_llama") === "local_llama"
@@ -242,6 +250,9 @@ export function scheduleLiveSummaryNotes(transcriptText: string, instructions?: 
                 .then((llmDoc) => {
                     if (liveUserLocked || !llmDoc?.sections?.length) return
                     lastLlmNoteWords = targetWords
+                    if (llmDoc.title && llmDoc.title !== "Sermon Study Notes") {
+                        lockedSessionTitle = llmDoc.title
+                    }
                     summaryNote.set(llmDoc)
                     aiRealtimeClient.publish("ai_notes", llmDoc)
                     if (llmDoc.points?.length) {

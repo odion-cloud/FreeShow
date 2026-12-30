@@ -25,6 +25,8 @@ export type { LyricSlideCandidate, ShowCandidate, SuperSmartReflexCommand }
 export type SuperSmartActionKind = "scripture" | "show" | "lyrics" | "slide" | "notes" | "tab" | "clear" | "version"
 export type SuperSmartTargetZone = "scripture" | "shows" | "lyrics" | "preview" | "notes" | "drawer"
 
+export type SuperSmartMode = "guide" | "assist" | "autonomous"
+
 export interface SuperSmartActionEvent {
     id: string
     kind: SuperSmartActionKind
@@ -32,9 +34,15 @@ export interface SuperSmartActionEvent {
     detail: string
     targetZone: SuperSmartTargetZone
     latencyMs: number
-    status: "executed" | "queued"
+    status: "executed" | "queued" | "suggested"
     timestamp: number
     approve?: () => void
+}
+
+interface ActionJournalEntry {
+    label: string
+    undo: () => void
+    timestamp: number
 }
 
 export interface SuperSmartHudState {
@@ -42,13 +50,17 @@ export interface SuperSmartHudState {
     pendingAction: SuperSmartActionEvent | null
     recent: SuperSmartActionEvent[]
     totalExecuted: number
+    canUndo: boolean
+    humanTakeoverActive: boolean
 }
 
 export const superSmartState = writable<SuperSmartHudState>({
     activeAction: null,
     pendingAction: null,
     recent: [],
-    totalExecuted: 0
+    totalExecuted: 0,
+    canUndo: false,
+    humanTakeoverActive: false
 })
 
 function getActiveShowLyrics(): { showId: string; currentIndex: number; slides: LyricSlideCandidate[] } | null {
@@ -89,14 +101,55 @@ export class SuperSmartOperator {
     private static readonly COOLDOWN_MS = 4500
     private static clearActiveTimer: ReturnType<typeof setTimeout> | null = null
     private static lastLyricFollowAt = 0
+    private static actionJournal: ActionJournalEntry[] = []
+    private static takeoverUntil = 0
+    private static takeoverTimer: ReturnType<typeof setTimeout> | null = null
 
     static isEnabled(): boolean {
         const cfg = get(ai)
         return Boolean(cfg?.enabled && cfg?.superSmart)
     }
 
-    static getMode(): "autonomous" | "assist" {
-        return get(ai)?.superSmartMode === "assist" ? "assist" : "autonomous"
+    static getMode(): SuperSmartMode {
+        const m = get(ai)?.superSmartMode
+        if (m === "guide" || m === "assist" || m === "autonomous") return m
+        return "autonomous"
+    }
+
+    static recordHumanTakeover(durationMs = 12_000) {
+        this.takeoverUntil = Date.now() + durationMs
+        superSmartState.update((s) => ({ ...s, humanTakeoverActive: true }))
+        if (this.takeoverTimer) clearTimeout(this.takeoverTimer)
+        this.takeoverTimer = setTimeout(() => {
+            this.takeoverTimer = null
+            if (Date.now() >= this.takeoverUntil) {
+                superSmartState.update((s) => ({ ...s, humanTakeoverActive: false }))
+            }
+        }, durationMs + 50)
+    }
+
+    static isHumanTakeoverActive(): boolean {
+        return Date.now() < this.takeoverUntil
+    }
+
+    static pushUndo(label: string, undo: () => void) {
+        this.actionJournal.push({ label, undo, timestamp: Date.now() })
+        if (this.actionJournal.length > 20) this.actionJournal.shift()
+        superSmartState.update((s) => ({ ...s, canUndo: true }))
+    }
+
+    static undoLast(): boolean {
+        const entry = this.actionJournal.pop()
+        if (!entry) return false
+        try {
+            entry.undo()
+            addAiActivityLog("info", "brain", `Super Smart: Undid "${entry.label}"`)
+            newToast(`Undid: ${entry.label}`)
+        } catch (err) {
+            console.warn("[SuperSmart] Undo failed:", err)
+        }
+        superSmartState.update((s) => ({ ...s, canUndo: this.actionJournal.length > 0 }))
+        return true
     }
 
     static toggle(enabled?: boolean) {
@@ -107,8 +160,11 @@ export class SuperSmartOperator {
             addAiActivityLog("info", "brain", "Super Smart Operator paused — manual control active.")
             newToast("Super Smart paused — manual control active")
         } else {
-            addAiActivityLog("info", "brain", `Super Smart Operator active (${this.getMode() === "assist" ? "Assist Mode" : "Autonomous Live"}).`)
-            newToast("Super Smart Operator active")
+            this.takeoverUntil = 0
+            superSmartState.update((s) => ({ ...s, humanTakeoverActive: false }))
+            const modeLabel = this.getMode() === "guide" ? "Guide Only" : this.getMode() === "assist" ? "Approval Mode" : "Autonomous Live"
+            addAiActivityLog("info", "brain", `Super Smart Operator active (${modeLabel}).`)
+            newToast(`Super Smart active (${modeLabel})`)
         }
     }
 
@@ -176,6 +232,7 @@ export class SuperSmartOperator {
      */
     static handleTranscript(rawText: string, isFinal: boolean, latestFinalSentence = ""): boolean {
         if (!this.isEnabled() || !rawText?.trim()) return false
+        if (this.isHumanTakeoverActive()) return false
 
         const t0 = performance.now()
         const cmd = parseSuperSmartReflex(rawText)
@@ -237,15 +294,31 @@ export class SuperSmartOperator {
 
         const runOrQueue = (meta: Omit<SuperSmartActionEvent, "id" | "timestamp" | "status" | "latencyMs" | "approve">, fn: () => void) => {
             const latencyMs = Math.max(1, Math.round(performance.now() - t0))
-            if (mode === "assist") {
-                this.notifyAction({ ...meta, latencyMs, status: "queued", approve: () => {
-                    fn()
-                    this.notifyAction({ ...meta, latencyMs: Math.max(1, Math.round(performance.now() - t0)), status: "executed" })
-                } })
-                addAiActivityLog("info", "brain", `Super Smart (Assist): Ready -> ${meta.title} (${meta.detail})`)
+            if (mode === "guide") {
+                this.notifyAction({ ...meta, latencyMs, status: "suggested" })
+                addAiActivityLog("info", "brain", `Super Smart (Guide): ${meta.title} — ${meta.detail}`)
                 return
             }
-            fn()
+            const runWithJournal = () => {
+                const prevOut = getFirstActiveOutput()?.out?.slide
+                const prevShowId = prevOut?.id
+                const prevIndex = typeof prevOut?.index === "number" ? prevOut.index : undefined
+                if (prevShowId && prevIndex !== undefined) {
+                    this.pushUndo(meta.title, () => {
+                        void selectSlideByIndex({ showId: prevShowId, index: prevIndex })
+                    })
+                }
+                fn()
+            }
+            if (mode === "assist") {
+                this.notifyAction({ ...meta, latencyMs, status: "queued", approve: () => {
+                    runWithJournal()
+                    this.notifyAction({ ...meta, latencyMs: Math.max(1, Math.round(performance.now() - t0)), status: "executed" })
+                } })
+                addAiActivityLog("info", "brain", `Super Smart (Approval): Ready -> ${meta.title} (${meta.detail})`)
+                return
+            }
+            runWithJournal()
             const finalMs = Math.max(1, Math.round(performance.now() - t0))
             this.notifyAction({ ...meta, latencyMs: finalMs, status: "executed" })
             addAiActivityLog("info", "brain", `Super Smart: ${meta.title} — ${meta.detail} (${finalMs}ms)`)
@@ -342,6 +415,17 @@ export class SuperSmartOperator {
                         const lastIdx = Math.max(0, Object.keys(show?.slides || {}).length - 1)
                         void selectSlideByIndex({ showId, index: lastIdx })
                     }
+                }
+            )
+            return
+        }
+
+        if (cmd.kind === "timer_control") {
+            const label = cmd.action === "start" ? "Start Timer" : cmd.action === "stop" ? "Stop Timer" : "Reset Timer"
+            runOrQueue(
+                { kind: "slide", title: label, detail: `Dispatched ${cmd.action} timer cue`, targetZone: "preview" },
+                () => {
+                    newToast(`Super Smart: ${label}`)
                 }
             )
         }

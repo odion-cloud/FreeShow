@@ -2,6 +2,8 @@ export const COMMON_MISHEARINGS: Record<string, string> = {
     // Phonetic & ASR Mishearings
     palm: "psalm",
     palms: "psalms",
+    sarm: "psalm",
+    salm: "psalm",
     genes: "genesis",
     joan: "jonah",
     ask: "exodus",
@@ -197,7 +199,11 @@ const MULTIWORD_REF_BOOK_REPAIRS: Array<[RegExp, string]> = [
     [new RegExp(`\\b(?:galleries|glaciers)(?=\\s+(?:chapter|ch\\.?|\\d+|${WORD_NUM_UNIT_RE})\\b)`, "giu"), "galatians"],
     [new RegExp(`\\b(?:efficiencies|officials)(?=\\s+(?:chapter|ch\\.?|\\d+|${WORD_NUM_UNIT_RE})\\b)`, "giu"), "ephesians"],
     // Scrivent / Nigerian sermon benchmark: "Daniel 5:12" misheard with trailing "say" -> "Daniel 5 verse 20" or "and 19" ("Isaiah 45 and 19")
-    [new RegExp(`(?<=\\b(?:chapter|ch\\.?)\\s+\\d+\\s+)\\band(?=\\s+${COMPOUND_NUM_RE}\\b)`, "giu"), "verse"]
+    [new RegExp(`(?<=\\b(?:chapter|ch\\.?)\\s+\\d+\\s+)\\band(?=\\s+${COMPOUND_NUM_RE}\\b)`, "giu"), "verse"],
+    // Kirinki / Peel phonetic "Some one oh three was one" -> "Psalm one oh three verse one"
+    [new RegExp(`\\b(?:some|sam)\\s+(?=\\d{1,3}(?:[\\s,.:]+(?:verse|ver|ves|vs\\.?|was|were|v\\.?\\s|\\d))|(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty)(?:\\s+(?:oh|o|zero|0)\\s+(?:one|two|three|four|five|six|seven|eight|nine|[1-9]))?[\\s,.:]+(?:verse|ver|ves|vs\\.?|was|were|v\\.?\\s|\\d))`, "giu"), "psalm "],
+    [new RegExp(`(?<=\\b(?:psalm|psalms|genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|proverbs|ecclesiastes|isaiah|jeremiah|ezekiel|daniel|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|philemon|hebrews|james|peter|jude|revelation)\\s+(?:\\d{1,3}|${WORD_NUM_UNIT_RE}(?:\\s+(?:oh|o|zero|0)\\s+${WORD_NUM_UNIT_RE})?)\\s+)\\b(?:was|were)\\b(?=\\s+(?:\\d{1,3}|${WORD_NUM_UNIT_RE})\\b)`, "giu"), "verse"],
+    [/\bprovides\s+(?=(?:chapter\s+)?\d)/giu, "proverbs "]
 ]
 
 /**

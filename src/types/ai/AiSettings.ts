@@ -83,7 +83,7 @@ export interface AiSettings {
 
     // Super Smart autonomous local tech-team operator (zero-credit, <28ms reflex engine)
     superSmart?: boolean
-    superSmartMode?: "autonomous" | "assist"
+    superSmartMode?: "guide" | "assist" | "autonomous"
 
     // Low-RAM / Real-time resource controls (both default OFF to save RAM & CPU during live preaching)
     realtimeLlmDetection?: boolean

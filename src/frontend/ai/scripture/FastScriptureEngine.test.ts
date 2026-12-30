@@ -1490,4 +1490,39 @@ describe("Psalm 103, verse 1 & Prayer Mode exit", () => {
             evaluateAutoPlayPolicy(commits[0].match, { confidence: "highest", autoPresentContextual: true }, { isContextual: commits[0].isContextual })
         ).toBe(true)
     })
+
+    it("handles TinyASR 'Psalm 1 O 3 ver 1', Peel 'Psalm one oh three, verse one', Kirinki 'Some one oh three was one', and Psalm 119 without drifting to 1 Peter 3:16", () => {
+        const baseCache = createPhase1TestCache()
+        const kjvCache: BibleCacheData = {
+            ...baseCache,
+            referenceIndex: new Map([
+                ...baseCache.referenceIndex.entries(),
+                ["1 peter 3", { bookName: "1 Peter", chapterNumber: 3, startVerseId: 800, verseCount: 22 }],
+                ["psalm 103", { bookName: "Psalm", chapterNumber: 103, startVerseId: 900, verseCount: 22 }],
+                ["psalm 119", { bookName: "Psalm", chapterNumber: 119, startVerseId: 1000, verseCount: 176 }]
+            ]),
+            bookNames: [...baseCache.bookNames, "1 Peter", "Psalm"]
+        }
+        const detector = new BibleSearchDetector(kjvCache)
+
+        for (const [id, text, expected] of [
+            ["u-tiny", "Why are we given thanks to God as a church? Psalm 1 O 3 ver 1.", "Psalm 103:1"],
+            ["u-peel", "Giving thanks to God as a church. Psalm one oh three, verse one. Bless the Lord who my soul.", "Psalm 103:1"],
+            ["u-kirinki", "Why Are we giving thanks to God? as a church, Some one oh three was one. Blessed and Lord who my soul", "Psalm 103:1"],
+            ["u-ps119", "Turn to Psalm one nineteen verse 11.", "Psalm 119:11"]
+        ] as const) {
+            const engine = new FastScriptureEngine()
+            const commits: string[] = []
+            engine.process({
+                rawText: text,
+                utteranceId: id,
+                isFinal: true,
+                currentlyOutputted: "1 Peter 3:15",
+                detector,
+                cacheData: kjvCache,
+                onCommit: (d) => commits.push(d.match.content)
+            })
+            expect(commits, `${id}: ${text}`).toEqual([expected])
+        }
+    })
 })

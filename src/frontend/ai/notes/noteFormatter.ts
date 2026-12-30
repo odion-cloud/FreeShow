@@ -194,6 +194,12 @@ const SERMON_TOPIC_RULES: Array<{
     refs: string[]
 }> = [
     {
+        id: "sustainer",
+        topicTitle: "God Our Sustainer & Present Help",
+        pattern: /\b(?:sustain(?:er|ed|ing|s)?|present\s+help|provider|help\s+in\s+time\s+of\s+need|cast\s+(?:thy|your)\s+burden)\b/i,
+        refs: ["Psalm 55:22", "Psalm 46:1", "Psalm 54:4"]
+    },
+    {
         id: "thanksgiving",
         topicTitle: "Understanding the Mystery of Thanksgiving",
         pattern: /\b(?:thanksgiving|give\s+(?:god\s+|him\s+)?thanks|giving\s+(?:him\s+)?thanks|gratitude|grateful|thankful)\b/i,
@@ -327,14 +333,31 @@ function polishExtractedPointText(sentence: string): string {
     return clean
 }
 
-function deriveSectionHeading(sentences: string[], index: number): { heading: string; subheading: string } {
+const TRAILING_STOP_WORDS_RE = /\s+(?:of|to|in|for|the|a|an|and|or|but|with|by|at|on|from|that|is|are|was|were|as|be|who|your|our|my|his|her)$/i
+
+function cleanHeadingSnippet(raw: string, maxWords = 7): string {
+    let words = raw
+        .replace(/[^\w\s'-]/g, "")
+        .split(/\s+/)
+        .filter((w) => w.length > 1)
+        .slice(0, maxWords)
+    let snippet = words.join(" ").trim()
+    while (TRAILING_STOP_WORDS_RE.test(snippet) && snippet.split(/\s+/).length > 2) {
+        snippet = snippet.replace(TRAILING_STOP_WORDS_RE, "").trim()
+    }
+    return snippet ? snippet.charAt(0).toUpperCase() + snippet.slice(1) : ""
+}
+
+function deriveSectionHeading(sentences: string[], index: number, refs: string[] = []): { heading: string; subheading: string } {
     const first = sentences[0] || ""
     const cueMatch = first.match(/\b(?:point (?:number )?(?:one|two|three|four|five|\d+)|firstly|secondly|thirdly|finally)[:,\s-]+([^.!?]+)/i)
     if (cueMatch?.[1]) {
-        const clean = cueMatch[1].trim().split(/\s+/).slice(0, 7).join(" ")
-        return {
-            heading: `${index + 1}. ${clean.charAt(0).toUpperCase() + clean.slice(1)}`,
-            subheading: "Core Sermon Teaching"
+        const clean = cleanHeadingSnippet(cueMatch[1], 7)
+        if (clean) {
+            return {
+                heading: `${index + 1}. ${clean}`,
+                subheading: refs.length ? refs.slice(0, 2).join(" · ") : "Core Sermon Teaching"
+            }
         }
     }
 
@@ -348,12 +371,28 @@ function deriveSectionHeading(sentences: string[], index: number): { heading: st
     if (/\b(?:remind him|remaining to be done|steps in|best days)\b/i.test(joined)) {
         return { heading: `${index + 1}. Gratitude Activates Divine Completion`, subheading: "Key Explanation & Application" }
     }
+    if (/\b(?:sustain(?:er|ed|ing|s)?|present\s+help|provider)\b/i.test(joined)) {
+        return { heading: `${index + 1}. God Our Sustainer & Present Help`, subheading: refs.length ? refs.slice(0, 2).join(" · ") : "Psalm 55:22 · Psalm 46:1" }
+    }
 
-    const words = first
-        .replace(/[^\w\s'-]/g, "")
-        .split(/\s+/)
-        .filter((w) => w.length > 2)
-    const snippet = words.slice(0, 6).join(" ")
+    // Prefer clean explicit scripture heading over awkward mid-clause word snippets
+    if (refs.length) {
+        return {
+            heading: `${index + 1}. ${refs[0]}`,
+            subheading: sentences.length > 1 ? "Scripture & Application" : "Scripture Focus"
+        }
+    }
+
+    for (const rule of SERMON_TOPIC_RULES) {
+        if (rule.pattern.test(joined)) {
+            return {
+                heading: `${index + 1}. ${rule.topicTitle}`,
+                subheading: "Key Teaching"
+            }
+        }
+    }
+
+    const snippet = cleanHeadingSnippet(first, 7)
     return {
         heading: snippet ? `${index + 1}. ${snippet}` : `Section ${index + 1}`,
         subheading: sentences.length > 1 ? "Key Explanation & Application" : "Sermon Point"
@@ -364,7 +403,7 @@ function deriveSectionHeading(sentences: string[], index: number): { heading: st
  * Deterministic textbook-style English formatter used automatically when no LLM provider is active
  * or if an online LLM call is unavailable.
  */
-export function formatTranscriptAsTextbookNote(rawTranscript: string): SummaryNoteDocument {
+export function formatTranscriptAsTextbookNote(rawTranscript: string, opts?: { existingTitle?: string | null }): SummaryNoteDocument {
     const clean = (rawTranscript || "").replace(/\s+/g, " ").trim()
     const words = clean ? clean.split(/\s+/) : []
     // Run fast regex-only repairs before clause splitting so phonetic/BCV correction runs ONCE per cached sentence instead of twice across the whole 50k buffer.
@@ -387,12 +426,29 @@ export function formatTranscriptAsTextbookNote(rawTranscript: string): SummaryNo
     }
 
     const themeInsights = detectSermonThemeInsights(sentences.join(" "))
-    const groupSize = sentences.length <= 4 ? sentences.length : 3
     const sections: SummaryNoteSection[] = []
     const extractedPoints: Array<{ text: string; scriptures?: string[] }> = []
 
-    for (let i = 0; i < parsedSentences.length; i += groupSize) {
-        const entryGroup = parsedSentences.slice(i, i + groupSize)
+    // Group naturally by point cues, new explicit scripture citations, or up to 4 sentences per section
+    const groups: Array<typeof parsedSentences> = []
+    let currentGroup: typeof parsedSentences = []
+    let currentGroupHasRef = false
+    const POINT_CUE_RE = /\b(?:point (?:number )?(?:one|two|three|four|five|\d+)|firstly|secondly|thirdly|finally)\b/i
+
+    for (const entry of parsedSentences) {
+        const startsNewPoint = POINT_CUE_RE.test(entry.cleaned)
+        const introducesNewRef = entry.refs.length > 0 && currentGroupHasRef
+        if (currentGroup.length > 0 && (startsNewPoint || introducesNewRef || currentGroup.length >= 4)) {
+            groups.push(currentGroup)
+            currentGroup = []
+            currentGroupHasRef = false
+        }
+        currentGroup.push(entry)
+        if (entry.refs.length > 0) currentGroupHasRef = true
+    }
+    if (currentGroup.length > 0) groups.push(currentGroup)
+
+    for (const entryGroup of groups) {
         const group = entryGroup.map((e) => e.cleaned)
         const bullets: string[] = []
         const paragraphs: string[] = []
@@ -400,29 +456,28 @@ export function formatTranscriptAsTextbookNote(rawTranscript: string): SummaryNo
         for (const entry of entryGroup) {
             const s = entry.cleaned
             const wordLen = s.split(/\s+/).length
+            const polished = polishExtractedPointText(s)
+
+            // Never duplicate the same sentence across BOTH bullets AND paragraphs
             if (!POINT_BANTER_RE.test(s) && wordLen <= 22 && bullets.length < 3) {
-                bullets.push(polishExtractedPointText(s))
+                bullets.push(polished)
             } else {
                 paragraphs.push(s)
             }
 
-            const polishedPoint = polishExtractedPointText(s)
-            if (isQualityTeachingPoint(polishedPoint, entry.closed)) {
-                const pointRefs = attachSentenceThematicRefs(polishedPoint, entry.refs)
+            if (isQualityTeachingPoint(polished, entry.closed)) {
+                const pointRefs = attachSentenceThematicRefs(polished, entry.refs)
                 extractedPoints.push({
-                    text: polishedPoint,
+                    text: polished,
                     scriptures: pointRefs.length ? pointRefs : undefined
                 })
             }
-        }
-        if (!paragraphs.length && bullets.length) {
-            paragraphs.push(group.join(" "))
         }
         const directGroupRefs = Array.from(new Set(entryGroup.flatMap((e) => e.refs)))
         const sectionRefs = directGroupRefs.length
             ? directGroupRefs
             : attachSentenceThematicRefs(group.join(" "), [])
-        const { heading, subheading } = deriveSectionHeading(group, sections.length)
+        const { heading, subheading } = deriveSectionHeading(group, sections.length, directGroupRefs)
 
         sections.push({
             id: uid(5),
@@ -437,13 +492,15 @@ export function formatTranscriptAsTextbookNote(rawTranscript: string): SummaryNo
     const firstHeadingWords = sections[0]?.heading.replace(/^\d+\.\s*/, "") || "Message Overview"
     const allSectionRefs = Array.from(new Set(sections.flatMap((s) => s.scriptures || [])))
     const combinedSuggestedRefs = Array.from(new Set([...allSectionRefs, ...themeInsights.thematicRefs])).slice(0, 5)
-    const displayTitle = themeInsights.titleTopic || firstHeadingWords
-    const summaryLead = extractedPoints[0]?.text ? ` ${extractedPoints[0].text}` : ""
+    const preservedTitle = opts?.existingTitle?.trim()
+    const hasStableTitle = Boolean(preservedTitle && preservedTitle !== "Sermon Study Notes" && !/^Study Notes:/i.test(preservedTitle))
+    const displayTitle = hasStableTitle ? preservedTitle! : (themeInsights.titleTopic || firstHeadingWords)
+    const subtitle = extractedPoints[0]?.text || undefined
 
     return {
-        title: `Study Notes: ${displayTitle}`,
+        title: displayTitle,
         anchorScripture: combinedSuggestedRefs[0],
-        subtitle: `Structured outline from ${words.length} spoken words.${summaryLead}`,
+        subtitle,
         updatedAt: Date.now(),
         sourceWords: words.length,
         mode: "local",

@@ -301,10 +301,10 @@ export class SpeechToText {
                 aiRealtimeHub.broadcast("stt_transcript", transcriptPayload)
                 this.segmentListeners.forEach((listener) => listener(cleanSegment))
             },
-            onInterim: (text) => {
+            onInterim: (text, lockedPrefix) => {
                 if (token !== this.sessionToken || this.currentState !== "listening") return
                 const guarded = text ? filterForeignHallucinations(text, lang, strictEn) : ""
-                const interimPayload = { text: guarded, interim: true, emittedAt: Date.now() }
+                const interimPayload = { text: guarded, interim: true, ...(lockedPrefix ? { lockedPrefix } : {}), emittedAt: Date.now() }
                 sendToMain(ToMain.AI_TRANSCRIPT, interimPayload)
                 aiRealtimeHub.broadcast("stt_transcript", interimPayload)
             },

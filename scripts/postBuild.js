@@ -51,7 +51,14 @@ async function copyPublicFolderAndMinify(folderPath, destinationPath) {
 
         if (isFolder) return await copyPublicFolderAndMinify(curPath, newPath)
 
-        if (/\.js$/.exec(curPath)) return await minifyJS(curPath, newPath)
+        if (/\.js$/.exec(curPath)) {
+            if (/[\\/]assets[\\/](?:earshot|stt-runtime|tstt|tinyasr)[\\/]/i.test(curPath) || /\.min\.js$/i.test(curPath)) {
+                const fileContent = readFileSync(curPath)
+                writeFileSync(newPath, fileContent)
+                return
+            }
+            return await minifyJS(curPath, newPath)
+        }
         // if (/\.html$/.exec(curPath)) return minifyHTML(curPath, newPath)
         // if (/\.css$/.exec(curPath)) return minifyCSS(curPath, newPath)
 

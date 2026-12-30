@@ -20,7 +20,6 @@
     import Resizeable from "./components/system/Resizeable.svelte"
     import Timeline from "./components/timeline/Timeline.svelte"
     import SmartSession from "./components/ai/SmartSession.svelte"
-    import SuperSmartOverlay from "./ai/components/SuperSmartOverlay.svelte"
     import { activeEdit, activePage, activeProfile, activeProject, activeShow, activeStage, ai, currentWindow, editMode, focusMode, loaded, os, projectView, resized, showChangeProfileMenu, showsCache, smartModuleState, special } from "./stores"
     import { DEFAULT_WIDTH } from "./utils/common"
 
@@ -147,7 +146,6 @@
     <ChatWidget />
     {#if $ai.enabled && smartInstalled}
         <SmartSession />
-        <SuperSmartOverlay />
     {/if}
 
     <Tipbar />

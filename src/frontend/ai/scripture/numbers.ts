@@ -51,6 +51,35 @@ export function normalizeNumbers(text: string, bookNames?: string[]): string {
     let normalized = text.toLowerCase()
     const bookFirstWords = bookNames?.length ? new Set(bookNames.map((b) => b.toLowerCase().split(/\s+/)[0])) : null
 
+    // 0. Spoken "oh"/"o"/"zero" 3-digit hundreds ("1 o 3" -> "103", "one oh three" -> "103", "one zero five" -> "105")
+    normalized = normalized.replace(/\b(one|1)\s+(?:oh|o|zero|0)\s+(one|two|three|four|five|six|seven|eight|nine|[1-9])\b/giu, (_m, _h, u) => {
+        const unitVal = ALL_NUMBER_WORDS[u.toLowerCase()] ?? parseInt(u, 10)
+        return Number.isFinite(unitVal) ? String(100 + unitVal) : _m
+    })
+
+    // 0b. Spoken 100-150 without "hundred" after Psalm/chapter ("psalm one nineteen" -> "psalm 119", "psalm one twenty one" -> "psalm 121")
+    normalized = normalized.replace(
+        /\b(psalm|psalms|chapter)\s+(one|1)\s+(twenty|thirty|forty|fifty)(?:[-\s]+(one|two|three|four|five|six|seven|eight|nine|[1-9]))?\b/giu,
+        (_m, kw, _h, dec, unit) => {
+            const dVal = TENS_WORDS[dec.toLowerCase()] || 0
+            const uVal = unit ? (ALL_NUMBER_WORDS[unit.toLowerCase()] ?? parseInt(unit, 10) ?? 0) : 0
+            return `${kw} ${100 + dVal + uVal}`
+        }
+    )
+    normalized = normalized.replace(
+        /\b(psalm|psalms|chapter)\s+(one|1)\s+(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|\d{2})\b/giu,
+        (_m, kw, _h, rem) => {
+            const rVal = ALL_NUMBER_WORDS[rem.toLowerCase()] ?? parseInt(rem, 10)
+            return Number.isFinite(rVal) ? `${kw} ${100 + rVal}` : _m
+        }
+    )
+
+    // 0c. Decade+zero digit speech ("chapter two zero" -> "chapter 20", "verse three zero" -> "verse 30")
+    normalized = normalized.replace(/\b(chapter|verse|psalm|psalms)\s+(one|two|three|four|five|six|seven|eight|nine)\s+(?:zero|oh|o|0)\b/giu, (_m, kw, d) => {
+        const dVal = UNIT_WORDS[d.toLowerCase()] || 0
+        return dVal ? `${kw} ${dVal * 10}` : _m
+    })
+
     // 1. Normalize "hundred" numbers (e.g., "deux cent seize" -> "216", "one hundred and nineteen" -> "119")
     normalized = normalized.replace(HUNDRED_PATTERN, (_match, hundredMultiplier, hundredWord, remainder) => {
         const baseHundredVal = HUNDREDS_WORDS[hundredWord.toLowerCase()] || 100

@@ -17,15 +17,17 @@ describe("summaryNotes textbook formatter", () => {
 
         expect(doc.mode).toBe("local")
         expect(doc.sourceWords).toBeGreaterThan(20)
-        expect(doc.title).toContain("Study Notes:")
+        expect(doc.title.length).toBeGreaterThan(5)
+        expect(doc.title).not.toMatch(/^Study Notes:/i)
         expect(doc.sections.length).toBeGreaterThanOrEqual(1)
         expect(doc.sections[0].heading.length).toBeGreaterThan(3)
         expect(doc.sections[0].subheading).toBeTruthy()
-        expect(doc.sections[0].paragraphs.length).toBeGreaterThanOrEqual(1)
-        expect(doc.sections[0].paragraphs.join(" ")).not.toMatch(/\bum\b|\byou know\b/i)
-        expect(doc.sections[0].scriptures).toContain("Philippians 4:6")
+        const combinedBody = [...(doc.sections[0].bullets || []), ...doc.sections[0].paragraphs].join(" ")
+        expect(combinedBody).not.toMatch(/\bum\b|\byou know\b/i)
+        const allSectionRefs = doc.sections.flatMap((s) => s.scriptures || [])
+        expect(allSectionRefs).toContain("Philippians 4:6")
 
-        const secText = noteSectionToPlainText(doc.sections[0])
+        const secText = doc.sections.map((s) => noteSectionToPlainText(s)).join("\n")
         expect(secText).toContain(doc.sections[0].heading)
         expect(secText).toContain("Philippians 4:6")
 
@@ -210,5 +212,26 @@ describe("summaryNotes textbook formatter", () => {
             ]
         }
         expect(isValidLlmNoteDocument(validDoc, transcript)).toBe(true)
+    })
+
+    it("keeps titles stable across incremental live updates, avoids bullet/paragraph duplication, and attaches sustainer scriptures", () => {
+        const first = formatTranscriptAsTextbookNote(
+            "Who is your sustainer? Who has been your provider? Thank the sustainer of your life and thank Him for being our present help in time of need."
+        )
+        expect(first.title).toContain("Sustainer")
+        expect(first.suggestedScriptures).toEqual(expect.arrayContaining(["Psalm 55:22", "Psalm 46:1"]))
+
+        const updated = formatTranscriptAsTextbookNote(
+            "Who is your sustainer? Who has been your provider? Thank the sustainer of your life. Turn with me to 1 Peter 3:15 where we must be ready to give an answer.",
+            { existingTitle: first.title }
+        )
+        expect(updated.title).toBe(first.title)
+
+        for (const sec of updated.sections) {
+            const bulletSet = new Set(sec.bullets || [])
+            for (const p of sec.paragraphs) {
+                expect(bulletSet.has(p)).toBe(false)
+            }
+        }
     })
 })

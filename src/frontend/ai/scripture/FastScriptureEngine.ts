@@ -52,9 +52,9 @@ export interface FastProcessParams {
 const RELATIVE_CMD_LIMIT = 80
 const MAX_CONSUMED_KEYS = 200
 
-// Note: NEVER split on ':' because chapter:verse citations ("John 3:16") use colons!
+// Note: NEVER split on ':' (chapter:verse) OR commas directly preceding verse/digits ("Psalm 103, verse 1", "1 Peter chapter 3, 15")!
 const CLAUSE_SPLIT_RE =
-    /(?<=[.!?;\n,])\s*|\b(?=(?:go\s+(?:back\s+)?to|jump\s+(?:down\s+|back\s+)?to|turn\s+(?:back\s+)?to|switch\s+to|give\s+me|show\s+(?:me|us)|pull\s+up|bring\s+up|put\s+up|move\s+(?:down\s+|back\s+)?to|drop\s+down\s+to|skip\s+to|read\s+(?:verse|chapter)|look\s+at\s+(?:verse|chapter))\b)/iu
+    /(?<=[.!?;\n])\s*|(?<=,)(?!\s*(?:verse|verses|ver|ves|vs\.?|\d+)\b)\s*|\b(?=(?:go\s+(?:back\s+)?to|jump\s+(?:down\s+|back\s+)?to|turn\s+(?:back\s+)?to|switch\s+to|give\s+me|show\s+(?:me|us)|pull\s+up|bring\s+up|put\s+up|move\s+(?:down\s+|back\s+)?to|drop\s+down\s+to|skip\s+to|read\s+(?:verse|chapter)|look\s+at\s+(?:verse|chapter))\b)/iu
 const EXPLICIT_CHAPTER_VERSE_RE = /^(.+?)\s+(\d+):(\d+)(?:-(\d+))?$/u
 const TRAILING_NUMBER_AT_END_RE = /(\d+)\s*$/u
 const FOLLOWING_NOUN_VETO_RE =
@@ -591,9 +591,9 @@ export class FastScriptureEngine {
             }
         }
 
-        // Cross-book hijack guard: if this clause explicitly names another Bible book whose ref failed bounds,
-        // never fall back to book-less contextual navigation against parsedCurrent.book.
-        if (parsedCurrent && mentionsDifferentBook(strippedClause, parsedCurrent.book, cacheData)) {
+        // Cross-book hijack guard: if this clause OR full refNormalizedText explicitly names another Bible book,
+        // never fall back to book-less contextual navigation against parsedCurrent.book (prevents 1 Peter 3:16 drift!).
+        if (parsedCurrent && (mentionsDifferentBook(strippedClause, parsedCurrent.book, cacheData) || mentionsDifferentBook(refNormalizedText, parsedCurrent.book, cacheData))) {
             return null
         }
 
