@@ -65,7 +65,7 @@ export interface EngineStatus {
 }
 
 export interface AiSetupOptions {
-    action: "download" | "cancel" | "delete" | "verify"
+    action: "download" | "cancel" | "delete" | "verify" | "stop_brain"
     engineId: string
     modelId?: string
     customPath?: string

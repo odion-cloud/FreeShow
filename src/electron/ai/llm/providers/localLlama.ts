@@ -336,6 +336,11 @@ class LocalLlamaRuntime {
             windowsHide: true,
             stdio: ["ignore", "pipe", "pipe"]
         })
+        try {
+            if (proc.pid && typeof os.setPriority === "function" && os.constants?.priority?.PRIORITY_BELOW_NORMAL !== undefined) {
+                os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
+            }
+        } catch {}
 
         proc.stdout?.on("data", () => {})
         proc.stderr?.on("data", (chunk: Buffer) => {
@@ -382,6 +387,19 @@ const runtime = new LocalLlamaRuntime()
 
 export function stopLocalLlamaServer() {
     runtime.stop()
+}
+
+export function stopAllLocalBrains() {
+    runtime.stop()
+    try {
+        const req = http.request(
+            { hostname: "127.0.0.1", port: RUST_SMART_PORT, path: "/brain/stop", method: "POST", timeout: 1500 },
+            (res) => res.resume()
+        )
+        req.on("timeout", () => req.destroy())
+        req.on("error", () => {})
+        req.end()
+    } catch {}
 }
 
 class LocalLlamaProvider {

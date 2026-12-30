@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { AIProviderId, EngineStatus } from "../../../../types/ai/Ai"
     import { Main } from "../../../../types/IPC/Main"
+    import MaterialButton from "../../../components/inputs/MaterialButton.svelte"
     import MaterialDropdown from "../../../components/inputs/MaterialDropdown.svelte"
     import MaterialTextInput from "../../../components/inputs/MaterialTextInput.svelte"
     import Loader from "../../../components/main/Loader.svelte"
@@ -9,6 +10,7 @@
     import { ai } from "../../../stores"
     import { newToast } from "../../../utils/common"
     import { translateText } from "../../../utils/language"
+    import { resetLocalBrainAvailability } from "../../llm/llmManager"
     import { llmSession } from "../../llm/llmSession"
 
     $: llmOptions = $ai.llm || {}
@@ -64,9 +66,67 @@
     $: selectedModel = activeModelList.find((model) => model.id === storedModel) ? storedModel : defaultModel
 
     function setProvider(id: string) {
+        resetLocalBrainAvailability()
         updateLlmOption("provider", id)
         updateLlmOption("model", "")
         keyInput = ""
+        testState = "idle"
+        testMessage = ""
+        if (id !== "local_llama") {
+            void requestMain(Main.AI_SETUP, { action: "stop_brain", engineId: id }).catch(() => {})
+        }
+        void llmSession.refreshConfig()
+    }
+
+    function selectModel(modelId: string) {
+        resetLocalBrainAvailability()
+        updateLlmOption("model", modelId)
+        testState = "idle"
+        testMessage = ""
+        if (provider === "local_llama") {
+            void requestMain(Main.AI_SETUP, { action: "stop_brain", engineId: modelId }).catch(() => {})
+        }
+        void llmSession.refreshConfig()
+    }
+
+    let testState: "idle" | "testing" | "ok" | "error" = "idle"
+    let testMessage = ""
+
+    async function testBrainConnection() {
+        if (!provider || provider === "none" || testState === "testing") return
+        resetLocalBrainAvailability()
+        testState = "testing"
+        testMessage = "Starting model..."
+        const t0 = performance.now()
+        try {
+            const res = await requestMain(
+                Main.AI_LLM_COMPLETE,
+                {
+                    providerId: provider,
+                    model: selectedModel,
+                    options: {
+                        systemPrompt: 'Reply with JSON {"ok":true}',
+                        prompt: "Health check",
+                        jsonSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+                        temperature: 0,
+                        maxTokens: 24
+                    }
+                },
+                undefined,
+                95000
+            )
+            const sec = ((performance.now() - t0) / 1000).toFixed(1)
+            if (res?.error || !res?.text) {
+                testState = "error"
+                testMessage = res?.error || "Empty response from model"
+            } else {
+                testState = "ok"
+                testMessage = `Ready — responded in ${sec}s`
+            }
+        } catch (err: any) {
+            testState = "error"
+            testMessage = err?.message || "Test failed"
+        }
     }
 
     // STATUS
@@ -126,12 +186,23 @@
 
 {#if provider !== "none"}
     <div class="modelSelectRow">
-        <MaterialDropdown label="ai.model" options={modelOptions} value={selectedModel} defaultValue={defaultModel} disabled={loadingModels || !!status?.[provider]?.error} on:change={(e) => updateLlmOption("model", e.detail)} />
+        <MaterialDropdown label="ai.model" options={modelOptions} value={selectedModel} defaultValue={defaultModel} disabled={loadingModels || !!status?.[provider]?.error} on:change={(e) => selectModel(e.detail)} />
 
         {#if loadingModels}
             <span class="inlineLoader"><Loader size={0.9} /></span>
         {/if}
     </div>
+
+    {#if provider === "local_llama" || provider === "openai_compat" || provider === "ollama"}
+        <div class="testBrainRow">
+            <MaterialButton variant="outlined" disabled={testState === "testing" || !selectedModel} on:click={testBrainConnection}>
+                {testState === "testing" ? "Testing..." : "Test Brain"}
+            </MaterialButton>
+            {#if testMessage}
+                <span class="testBrainStatus" class:ok={testState === "ok"} class:err={testState === "error"}>{testMessage}</span>
+            {/if}
+        </div>
+    {/if}
 {/if}
 
 <style>
@@ -143,5 +214,24 @@
     .inlineLoader {
         position: absolute;
         right: 10px;
+    }
+    .testBrainRow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 8px;
+        flex-wrap: wrap;
+    }
+    .testBrainStatus {
+        font-size: 0.82em;
+        opacity: 0.78;
+    }
+    .testBrainStatus.ok {
+        color: #7ee787;
+        opacity: 1;
+    }
+    .testBrainStatus.err {
+        color: #ff7b72;
+        opacity: 1;
     }
 </style>

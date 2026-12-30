@@ -4,10 +4,15 @@ import path from "path"
 import type { AiSetupOptions, EngineStatus } from "../../../types/ai/Ai"
 import { createFolder, getFolderSize } from "../../utils/files"
 import { STT_MODEL_REGISTRY } from "./models/sttModelRegistry"
+import { stopAllLocalBrains } from "../llm/providers/localLlama"
 
 export async function aiHandleLocalSetup(data: AiSetupOptions): Promise<boolean> {
     const { action, engineId, modelId, customPath } = data
 
+    if (action === "stop_brain") {
+        stopAllLocalBrains()
+        return true
+    }
     if (action === "verify") return LocalModelManager.verifyCustomPath(engineId, customPath || "")
 
     const downloadActions = {
