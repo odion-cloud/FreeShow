@@ -7,15 +7,19 @@ import { SERMON_NOTE_PROMPT, SERMON_NOTE_SCHEMA } from "../llm/prompts"
 import { aiRealtimeClient } from "../realtimeSocket"
 import { BibleCacheManager } from "../scripture/BibleCacheManager"
 import {
+    dedupeConsecutiveTranscriptLines,
+    diagnoseLlmNoteDocument,
     formatTranscriptAsTextbookNote,
     isValidLlmNoteDocument,
     noteDocumentToHtml,
     noteDocumentToPlainText,
     noteSectionToPlainText,
-    polishSermonPointEntries
+    polishSermonPointEntries,
+    repairSermonAsrText,
+    sanitizeLlmNoteDocument
 } from "./noteFormatter"
 
-export { formatTranscriptAsTextbookNote, isValidLlmNoteDocument, noteDocumentToHtml, noteDocumentToPlainText, noteSectionToPlainText, polishSermonPointEntries }
+export { dedupeConsecutiveTranscriptLines, diagnoseLlmNoteDocument, formatTranscriptAsTextbookNote, isValidLlmNoteDocument, noteDocumentToHtml, noteDocumentToPlainText, noteSectionToPlainText, polishSermonPointEntries, sanitizeLlmNoteDocument }
 
 type ExtractedPointsSink = (points: Array<{ text: string; scriptures?: string[] }>, showTitle?: string) => void
 type ThematicScripturesSink = (refs: string[]) => void
@@ -93,9 +97,16 @@ export async function generateSummaryNote(
         return applyNotesSectionCap(hydrateVerseQuotesSync(formatTranscriptAsTextbookNote(clean)))
     }
 
+    const deduped = dedupeConsecutiveTranscriptLines(clean)
+    const preparedTranscript = repairSermonAsrText(deduped) || deduped
+    const isLocalBrain = llm.providerId === "local_llama"
+    const maxTranscriptChars = isLocalBrain ? 3400 : 9000
+    const budgetedTranscript = preparedTranscript.slice(-maxTranscriptChars)
+
     const guidance = [opts?.instructions?.trim(), opts?.refineRequest?.trim()].filter(Boolean).join("\n")
-    const existingContext = opts?.refineRequest && opts.existingNote ? `\n\n[Current Notes]:\n${noteDocumentToPlainText(opts.existingNote)}` : ""
-    const prompt = `${guidance ? `[Formatting Guidance]:\n${guidance}\n\n` : ""}[Live Transcript]:\n${clean.slice(-9000)}${existingContext}`
+    const rawExisting = opts?.refineRequest && opts.existingNote ? noteDocumentToPlainText(opts.existingNote) : ""
+    const existingContext = rawExisting ? `\n\n[Current Notes]:\n${isLocalBrain ? rawExisting.slice(-1000) : rawExisting}` : ""
+    const prompt = `${guidance ? `[Formatting Guidance]:\n${guidance}\n\n` : ""}[Live Transcript]:\n${budgetedTranscript}${existingContext}`
 
     try {
         const res = await llm.request<{
@@ -109,6 +120,7 @@ export async function generateSummaryNote(
         }>({
             systemPrompt: SERMON_NOTE_PROMPT,
             jsonSchema: SERMON_NOTE_SCHEMA,
+            maxTokens: isLocalBrain ? 768 : 1024,
             prompt
         })
 
@@ -139,10 +151,12 @@ export async function generateSummaryNote(
                           .filter((p) => p.text.length >= 6)
                     : undefined
             }
-            if (isValidLlmNoteDocument(rawDoc, clean)) {
-                return applyNotesSectionCap(await hydrateVerseQuotesAsync(rawDoc))
+            const sanitizedDoc = sanitizeLlmNoteDocument(rawDoc, preparedTranscript)
+            const diag = diagnoseLlmNoteDocument(sanitizedDoc, preparedTranscript)
+            if (diag.valid) {
+                return applyNotesSectionCap(await hydrateVerseQuotesAsync(sanitizedDoc))
             }
-            console.warn("[SummaryNotes] Rejected ungrounded/leaked LLM note; falling back to local textbook formatter")
+            console.warn(`[SummaryNotes] Rejected LLM note (${diag.reason}); falling back to local textbook formatter`)
         }
     } catch (err) {
         console.warn("[SummaryNotes] Falling back to local textbook formatter:", err)

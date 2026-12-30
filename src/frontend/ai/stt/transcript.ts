@@ -45,6 +45,8 @@ export class Transcript {
     private static lastCrowdLogAt = 0
     private static noteSourceBuffer = ""
     private static noteSourceWordCount = 0
+    private static lastFinalizedNorm = ""
+    private static lastFinalizedAt = 0
 
     static getNoteSourceText(): string {
         return (this.noteSourceBuffer || get(sttTranscript).finalized || "").trim()
@@ -75,6 +77,8 @@ export class Transcript {
     static resetAll() {
         this.resetPendingBuffers()
         this.clearNoteSource()
+        this.lastFinalizedNorm = ""
+        this.lastFinalizedAt = 0
         sttTranscript.set({ finalized: "", unprocessed: "", lockedPrefix: "" })
     }
 
@@ -159,6 +163,15 @@ export class Transcript {
                     addAiActivityLog("info", "stt", "Returned from Prayer Mode to sermon speech.")
                 }
             }
+        }
+
+        if (!part.interim && textPart) {
+            const normFinal = textPart.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+            if (normFinal && normFinal === this.lastFinalizedNorm && partialRecvAt - this.lastFinalizedAt < 2500) {
+                return
+            }
+            this.lastFinalizedNorm = normFinal
+            this.lastFinalizedAt = partialRecvAt
         }
 
         const visibleMaxSetting = cfg.autoFlush?.transcriptMaxWords

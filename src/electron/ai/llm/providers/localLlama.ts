@@ -30,7 +30,7 @@ async function tryRustBrainComplete(modelId: string, options: LLMCompletionOptio
                 port: RUST_SMART_PORT,
                 path: "/brain/complete",
                 method: "POST",
-                timeout: 45000,
+                timeout: 90000,
                 headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) }
             },
             (res) => {
@@ -188,10 +188,8 @@ export function buildLocalLlamaCompletionBody(modelId: string, options: LLMCompl
         model: resolvedModel,
         temperature: options.temperature ?? 0.15,
         top_p: 0.9,
-        repeat_penalty: 1.18,
-        repeat_last_n: 96,
-        frequency_penalty: 0.25,
-        presence_penalty: 0.15,
+        repeat_penalty: 1.08,
+        repeat_last_n: 64,
         max_tokens: options.maxTokens ?? 1024,
         messages: buildLocalMessages(options)
     }
@@ -210,7 +208,6 @@ export function buildLocalLlamaCompletionBody(modelId: string, options: LLMCompl
     // Qwen3 emits chain-of-thought <think> tokens unless explicitly disabled
     if (isQwen3ModelId(resolvedModel)) {
         body.chat_template_kwargs = { enable_thinking: false }
-        body.reasoning_format = "none"
     }
 
     return body
@@ -326,11 +323,11 @@ class LocalLlamaRuntime {
 
     private async spawnWithLayers(exePath: string, modelPath: string, modelId: string, gpuLayers: number): Promise<number> {
         const port = await allocateFreePort()
-        // Keep CPU-only llama-server capped to <=2 physical cores & 2048 ctx so live STT audio & UI always have dedicated CPU headroom
+        // Keep CPU-only llama-server capped to <=2 physical cores & 3072 ctx so live STT audio & UI always have dedicated CPU headroom
         const threads = gpuLayers > 0
             ? Math.max(2, Math.min(4, Math.floor(os.cpus().length / 2) || 2))
             : Math.max(1, Math.min(2, Math.floor(os.cpus().length / 4) || 2))
-        const ctxSize = gpuLayers > 0 ? "4096" : "2048"
+        const ctxSize = gpuLayers > 0 ? "4096" : "3072"
         const args = ["-m", modelPath, "--host", "127.0.0.1", "--port", String(port), "-c", ctxSize, "-t", String(threads), "-ngl", String(gpuLayers)]
 
         const stderrTail: string[] = []
@@ -390,7 +387,7 @@ export function stopLocalLlamaServer() {
 class LocalLlamaProvider {
     readonly id = "local_llama"
     readonly fallbackModel = DEFAULT_BRAIN_MODEL_ID
-    readonly REQUEST_TIMEOUT = 45000
+    readonly REQUEST_TIMEOUT = 90000
 
     async fetchModels(_apiKey: string): Promise<ModelOption[]> {
         return listDownloadedBrainModels()

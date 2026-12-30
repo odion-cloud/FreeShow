@@ -75,7 +75,7 @@ export class LLMManager {
 
         try {
             const data = { providerId: this.providerId, model: this.model, options }
-            const response = await requestMain(Main.AI_LLM_COMPLETE, data, undefined, 60000)
+            const response = await requestMain(Main.AI_LLM_COMPLETE, data, undefined, 95000)
 
             if (response?.error || !response?.text) {
                 if (response?.error) {

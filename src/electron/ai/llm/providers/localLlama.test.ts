@@ -25,7 +25,7 @@ describe("LocalLlamaProvider helpers", () => {
 
         expect(qwen3Body.model).toBe("brain-qwen3-06b")
         expect(qwen3Body.chat_template_kwargs).toEqual({ enable_thinking: false })
-        expect(qwen3Body.reasoning_format).toBe("none")
+        expect(qwen3Body.reasoning_format).toBeUndefined()
         expect(qwen3Body.response_format).toEqual({
             type: "json_schema",
             json_schema: {
@@ -37,10 +37,10 @@ describe("LocalLlamaProvider helpers", () => {
 
         const qwen25Body = buildLocalLlamaCompletionBody("brain-qwen25-05b", { prompt: "Hello" })
         expect(qwen25Body.chat_template_kwargs).toBeUndefined()
-        expect(qwen25Body.repeat_penalty).toBe(1.18)
-        expect(qwen25Body.repeat_last_n).toBe(96)
-        expect(qwen25Body.frequency_penalty).toBe(0.25)
-        expect(qwen25Body.presence_penalty).toBe(0.15)
+        expect(qwen25Body.repeat_penalty).toBe(1.08)
+        expect(qwen25Body.repeat_last_n).toBe(64)
+        expect(qwen25Body.frequency_penalty).toBeUndefined()
+        expect(qwen25Body.presence_penalty).toBeUndefined()
         expect(qwen25Body.temperature).toBe(0.15)
     })
 

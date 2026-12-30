@@ -94,7 +94,11 @@ const SERMON_ASR_REPAIRS: Array<[RegExp, string]> = [
     [/\b(?:shilo|sheilo)\b/gi, "Shiloh"],
     [/\boyedepoh\b/gi, "Oyedepo"],
     [/\boyakilome\b/gi, "Oyakhilome"],
-    [/\badeboy\b/gi, "Adeboye"]
+    [/\badeboy\b/gi, "Adeboye"],
+    [/\btalksgivers?\b|\btales\s+givers?\b/gi, "thanksgivers"],
+    [/\baddicted\s+(?:towns\s+liver|dance\s+giver)\b/gi, "addicted thanksgiver"],
+    [/\bfresh\s+(?:core|boy)\b/gi, "fresh oil"],
+    [/\b(?:an\s+)?eye\s+access\b/gi, "you and I access"]
 ]
 
 function repairSermonAsrRegexOnly(raw: string): string {
@@ -586,7 +590,7 @@ export function noteDocumentToHtml(doc: SummaryNoteDocument): string {
 }
 
 const PROMPT_LEAK_RE =
-    /\b(?:section or point heading|include inline ref if tied to a passage|main sermon or lesson heading|optional prophetic focus|optional primary anchor|concise 1-2 sentence overview|concise teaching bullet point|concise slide-ready sermon takeaway|prophetic declaration or closing blessing)\b/i
+    /\b(?:section or point heading|include inline ref if tied to a passage|main sermon or lesson heading|optional prophetic focus|optional primary anchor|concise 1-2 sentence overview|concise teaching bullet point|concise slide-ready sermon takeaway|prophetic declaration or closing blessing|point topic|takeaway point from transcript|concise teaching takeaway from the transcript|brief one-sentence overview of what the preacher actually taught|clear explanation from the transcript)\b/i
 
 const GROUNDING_STOPWORDS = new Set([
     "about", "above", "after", "again", "against", "among", "another", "because", "before", "being",
@@ -627,12 +631,179 @@ function hasRepetitionLoop(text: string): boolean {
     return false
 }
 
-/**
- * Validates that an LLM summary note (especially from compact 0.5B-1B models) actually summarizes
- * the transcript rather than leaking prompt schema examples, looping phrases, or inventing generic essays.
- */
-export function isValidLlmNoteDocument(doc: SummaryNoteDocument, transcriptText: string): boolean {
-    if (!doc?.title?.trim() || !Array.isArray(doc.sections) || !doc.sections.length) return false
+export function dedupeConsecutiveTranscriptLines(text: string): string {
+    const raw = (text || "").trim()
+    if (!raw) return ""
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    const dedupedLines: string[] = []
+    let prevNorm = ""
+    for (const line of lines) {
+        const norm = line.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+        if (norm && norm === prevNorm) continue
+        prevNorm = norm
+        dedupedLines.push(line)
+    }
+    const joined = dedupedLines.join(" ")
+    // Also collapse repeated adjacent identical sentences on single-line streams
+    const sentences = joined.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [joined]
+    const out: string[] = []
+    let prevSentNorm = ""
+    for (const sent of sentences) {
+        const cleanSent = sent.trim()
+        if (!cleanSent) continue
+        const norm = cleanSent.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+        if (norm && norm === prevSentNorm && norm.split(" ").length >= 3) continue
+        prevSentNorm = norm
+        out.push(cleanSent)
+    }
+    return out.join(" ").replace(/\s+/g, " ").trim()
+}
+
+function normalizeScriptureList(sources: string[]): string[] {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const src of sources) {
+        if (!src) continue
+        for (const ref of extractScriptureCitations(src)) {
+            const key = ref.toLowerCase()
+            if (!seen.has(key)) {
+                seen.add(key)
+                out.push(ref)
+            }
+        }
+    }
+    return out
+}
+
+const PROMPT_TAG_POINT_RE = /^\[?\s*(?:live transcript|current notes|formatting guidance)\s*\]?$/i
+
+function scriptureChapterKey(ref: string): string {
+    return ref.toLowerCase().replace(/:\d+(?:-\d+)?$/, "").trim()
+}
+
+export function sanitizeLlmNoteDocument(doc: SummaryNoteDocument, transcriptText?: string): SummaryNoteDocument {
+    const hasTranscript = typeof transcriptText === "string" && transcriptText.trim().length > 0
+    const allowedRefs = hasTranscript
+        ? normalizeScriptureList([transcriptText!, ...detectBiblicalParablesInSentence(transcriptText!)])
+        : []
+    const allowedChapters = new Set(allowedRefs.map(scriptureChapterKey))
+
+    const filterGroundedScriptures = (refs: string[]): string[] => {
+        if (!hasTranscript) return refs
+        return refs.filter((ref) => allowedChapters.has(scriptureChapterKey(ref)))
+    }
+
+    const anchorRaw = doc.anchorScripture ? extractScriptureCitations(doc.anchorScripture) : []
+    const anchorGrounded = filterGroundedScriptures(anchorRaw)
+    const anchorScripture = anchorGrounded.length ? anchorGrounded[0] : undefined
+
+    const sections = (doc.sections || []).map((s) => {
+        const seenPara = new Set<string>()
+        const paragraphs: string[] = []
+        for (const rawP of s.paragraphs || []) {
+            const p = rawP.replace(/^(?:heading|subheading|bullet|buller|paragraph)\s*:\s*/i, "").trim()
+            if (!p) continue
+            const key = p.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+            if (!key || seenPara.has(key)) continue
+            seenPara.add(key)
+            paragraphs.push(p)
+        }
+
+        const seenBullet = new Set<string>()
+        const bullets: string[] = []
+        for (const rawB of s.bullets || []) {
+            const b = rawB.trim()
+            if (!b) continue
+            if (b.split(/\s+/).filter(Boolean).length < 4) continue
+            if (POINT_BANTER_RE.test(b)) continue
+            const key = b.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+            if (!key || seenBullet.has(key) || seenPara.has(key)) continue
+            seenBullet.add(key)
+            bullets.push(b)
+        }
+
+        const scriptures = filterGroundedScriptures(
+            normalizeScriptureList([
+                ...(s.scriptures || []),
+                s.heading || "",
+                ...paragraphs,
+                ...bullets
+            ])
+        )
+
+        return {
+            ...s,
+            paragraphs,
+            bullets: bullets.length ? bullets : undefined,
+            scriptures: scriptures.length ? scriptures : undefined
+        }
+    }).filter((s) => s.heading?.trim() && (s.paragraphs.length > 0 || (s.bullets && s.bullets.length > 0)))
+
+    // Recover any explicit transcript citations that a compact model omitted from every section
+    if (hasTranscript && allowedRefs.length && sections.length) {
+        const coveredChapters = new Set<string>()
+        for (const s of sections) {
+            for (const r of s.scriptures || []) coveredChapters.add(scriptureChapterKey(r))
+        }
+        for (const ref of allowedRefs) {
+            const key = scriptureChapterKey(ref)
+            if (coveredChapters.has(key)) continue
+            coveredChapters.add(key)
+            const target = sections.find((s) => {
+                const hay = [s.heading, ...(s.bullets || []), ...s.paragraphs].join(" ").toLowerCase()
+                return hay.includes(key)
+            }) || sections[0]
+            target.scriptures = [...(target.scriptures || []), ref]
+        }
+    }
+
+    const seenPoints = new Set<string>()
+    const points = (doc.points || [])
+        .map((p) => {
+            let text = (p.text || "").trim()
+            if (text.length < 6 || POINT_BANTER_RE.test(text)) return null
+            if (PROMPT_TAG_POINT_RE.test(text) || /^\[[^\]]+\]$/.test(text)) return null
+            if (text.length > 240) {
+                const firstSent = text.match(/^.{18,220}?[.!?](?:\s|$)/)?.[0]?.trim()
+                if (firstSent) {
+                    text = firstSent
+                } else {
+                    const cut = text.slice(0, 220)
+                    const lastSpace = cut.lastIndexOf(" ")
+                    text = `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trim()}...`
+                }
+            }
+            if (text.split(/\s+/).filter(Boolean).length < 4) return null
+
+            const withoutRefs = extractScriptureCitations(text)
+                .reduce((acc, ref) => acc.replace(new RegExp(ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), " "), text)
+                .replace(/[^a-zA-Z\s]/g, " ")
+                .trim()
+            if (withoutRefs.split(/\s+/).filter((w) => w.length >= 2).length < 3) return null
+
+            const key = text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+            if (!key || seenPoints.has(key)) return null
+            seenPoints.add(key)
+            const refs = filterGroundedScriptures(normalizeScriptureList(p.scriptures?.length ? p.scriptures : [text]))
+            return {
+                text,
+                scriptures: refs.length ? refs : undefined
+            }
+        })
+        .filter((p): p is { text: string; scriptures: string[] | undefined } => Boolean(p))
+
+    return {
+        ...doc,
+        anchorScripture,
+        sections,
+        points: points.length ? points : undefined
+    }
+}
+
+export function diagnoseLlmNoteDocument(doc: SummaryNoteDocument, transcriptText: string): { valid: boolean; reason?: string } {
+    if (!doc?.title?.trim() || !Array.isArray(doc.sections) || !doc.sections.length) {
+        return { valid: false, reason: "empty_title_or_sections" }
+    }
 
     const allStrings: string[] = [
         doc.title,
@@ -644,10 +815,12 @@ export function isValidLlmNoteDocument(doc: SummaryNoteDocument, transcriptText:
     ].filter(Boolean)
 
     const combined = allStrings.join(" ")
-    if (PROMPT_LEAK_RE.test(combined)) return false
-    if (hasRepetitionLoop(combined)) return false
+    if (PROMPT_LEAK_RE.test(combined)) return { valid: false, reason: "prompt_leak" }
     for (const s of allStrings) {
-        if (hasRepetitionLoop(s)) return false
+        if (hasRepetitionLoop(s)) return { valid: false, reason: "repetition_loop" }
+    }
+    for (const sec of doc.sections) {
+        if (hasRepetitionLoop((sec.paragraphs || []).join(" "))) return { valid: false, reason: "repetition_loop" }
     }
 
     const txWords = (transcriptText || "").trim().split(/\s+/).filter(Boolean)
@@ -660,11 +833,21 @@ export function isValidLlmNoteDocument(doc: SummaryNoteDocument, transcriptText:
                 if (txStems.has(s)) shared++
             }
             const overlapRatio = shared / outStems.size
-            if (shared < 3 || (outStems.size >= 8 && overlapRatio < 0.28)) return false
+            if (shared < 3 || (outStems.size >= 8 && overlapRatio < 0.15)) {
+                return { valid: false, reason: `low_grounding(shared=${shared}/${outStems.size}, ratio=${Math.round(overlapRatio * 100)}%)` }
+            }
         }
     }
 
-    return true
+    return { valid: true }
+}
+
+/**
+ * Validates that an LLM summary note (especially from compact 0.5B-1B models) actually summarizes
+ * the transcript rather than leaking prompt schema examples, looping phrases, or inventing generic essays.
+ */
+export function isValidLlmNoteDocument(doc: SummaryNoteDocument, transcriptText: string): boolean {
+    return diagnoseLlmNoteDocument(doc, transcriptText).valid
 }
 
 const KEY_THEMES_TO_SCRIPTURES: Array<{ pattern: RegExp; ref: string }> = SERMON_TOPIC_RULES.map((rule) => ({

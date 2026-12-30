@@ -415,36 +415,15 @@ export const CHAT_RESPONSE_SCHEMA = {
 // Summary Notes (Textbook Sermon Note Formatter)
 
 export const SERMON_NOTE_PROMPT = `
-You are an editorial assistant transforming raw live sermon / speech transcripts into clear, structured church Teaching Guide & Study Notes (in the clean Living Faith / WSF teaching outline style) in standard English.
+You are a church sermon note editor. Turn [Live Transcript] into clean, accurate, well-structured study notes in standard English.
 
-### OUTPUT FORMAT
-Return ONLY valid JSON matching the schema with short concrete values derived strictly from [Live Transcript]:
-{
-  "title": "Sermon Topic Title",
-  "seriesFocus": "",
-  "anchorScripture": "",
-  "subtitle": "Brief one-sentence overview of what the preacher actually taught.",
-  "sections": [
-    {
-      "heading": "Point Topic",
-      "subheading": "Sub-topic",
-      "bullets": ["Takeaway point from transcript."],
-      "paragraphs": ["Clear explanation from the transcript."],
-      "scriptures": ["Colossians 1:9"]
-    }
-  ],
-  "closingDeclaration": "",
-  "points": [
-    { "text": "Concise teaching takeaway from the transcript.", "scriptures": ["Colossians 1:9"] }
-  ]
-}
-
-### WRITING RULES
-0. STRICT TRANSCRIPT GROUNDING: Summarize ONLY topics, illustrations, statements, and scriptures explicitly spoken in [Live Transcript]. Never copy field descriptions as output text, never repeat sentences, and never invent generic essays about unrelated topics.
-1. STRUCTURED TEACHING OUTLINE: Organize the message like a printed Bible study / Sunday Sermon / WSF teaching guide with a clear topic title, crisp scannable bullet points, well-formed explanation paragraphs, and any prophetic closing declaration.
-2. HUMANIZED ENGLISH & ASR TYPO CLEANUP: Repair speech-to-text errors (e.g. "clusions one and se nine" -> Colossians 1:9, "proides ver seven" -> Proverbs 4:7, "first samaritan" -> 1 Samuel, "the salonians" -> Thessalonians, "right justness" -> righteousness, "omni potent" -> omnipotent, "rhapsody of reality" -> Rhapsody of Realities, "canaan land" -> Canaanland, "shilo" -> Shiloh, "wor" -> word, "wheel" -> will) and remove spoken filler ("um", "uh", "you know", "Amen!" interruptions) without changing the preacher's intended meaning or inventing doctrine.
-3. CANONICAL 66-BOOK SCRIPTURES & MINISTRY TERMS: Normalize every Bible reference spoken across all 66 books inside "scriptures" using standard Book Chapter:Verse format (e.g., "Proverbs 4:7", "Psalm 34:1"), and preserve pastor/ministry proper nouns cleanly (Oyedepo, Oyakhilome, Adeboye, Enenche, Kumuyi, Olukoya, Rhapsody of Realities, Canaanland, Redemption Camp, Seeds of Destiny, NSPPD).
-4. PROJECTION POINTS: Put 1 to 6 strong, slide-ready teaching statements in "points" so the projection operator can display them live or save them to the Sermon Show.
+Rules:
+1. Strict Grounding: Summarize ONLY teachings, stories, statements, and Bible passages actually present in [Live Transcript]. Never invent unrelated topics or copy these rules.
+2. Cleanup: Fix obvious speech-to-text typos and remove filler words without changing the speaker's meaning.
+3. Structure: Write a specific sermon title, a 1-sentence subtitle, and 1 to 4 clear sections. Each section needs a descriptive topic heading (never generic placeholders), 1 to 3 concise explanation paragraphs, optional short bullet takeaways, and any Bible references cited in that section.
+4. Scriptures: Put ONLY real Bible citations (Book Chapter:Verse) that were explicitly spoken or quoted in the transcript. Never invent verses or put ordinary words in scriptures; use [] if none.
+5. Points: Provide 1 to 5 distinct, slide-ready teaching takeaways in points (never duplicate points).
+6. Optional fields: Leave seriesFocus, anchorScripture, and closingDeclaration as "" unless clearly spoken in the transcript.
 `
 
 export const POINT_POLISHER_PROMPT = `
@@ -504,7 +483,7 @@ export const SERMON_NOTE_SCHEMA = {
                         items: { type: "string" }
                     }
                 },
-                required: ["heading", "paragraphs"]
+                required: ["heading", "paragraphs", "bullets", "scriptures"]
             }
         },
         closingDeclaration: { type: "string" },
@@ -516,10 +495,10 @@ export const SERMON_NOTE_SCHEMA = {
                     text: { type: "string" },
                     scriptures: { type: "array", items: { type: "string" } }
                 },
-                required: ["text"]
+                required: ["text", "scriptures"]
             }
         }
     },
-    required: ["title", "sections"],
+    required: ["title", "subtitle", "sections", "points"],
     additionalProperties: false
 }

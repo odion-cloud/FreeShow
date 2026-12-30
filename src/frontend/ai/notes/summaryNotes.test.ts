@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
+    dedupeConsecutiveTranscriptLines,
+    diagnoseLlmNoteDocument,
     formatTranscriptAsTextbookNote,
     isValidLlmNoteDocument,
     noteDocumentToHtml,
     noteDocumentToPlainText,
     noteSectionToPlainText,
     polishSermonPointEntries,
+    sanitizeLlmNoteDocument,
     trimWordsTail
 } from "./noteFormatter"
 
@@ -233,5 +236,126 @@ describe("summaryNotes textbook formatter", () => {
                 expect(bulletSet.has(p)).toBe(false)
             }
         }
+    })
+
+    it("sanitizes LLM note scriptures, removes banter/duplicate bullets & points, and dedupes consecutive transcript lines", () => {
+        const duped = "Psalm 103, verse 1.\nPsalm 103, verse 1.\nBless the Lord, O my soul.\nbless the lord o my soul"
+        expect(dedupeConsecutiveTranscriptLines(duped)).toBe("Psalm 103, verse 1. Bless the Lord, O my soul.")
+
+        const dirty = {
+            title: "The Power of Thanksgiving",
+            anchorScripture: "Tomanal's wisdom",
+            updatedAt: Date.now(),
+            sourceWords: 90,
+            mode: "llm" as const,
+            sections: [
+                {
+                    id: "s1",
+                    heading: "Daily Benefits",
+                    bullets: ["As we begin", "If you believe say amen", "God daily loads us with benefits.", "God daily loads us with benefits."],
+                    paragraphs: ["Daily benefits come from God who sustains us in Psalm 68:19."],
+                    scriptures: ["God", "Tomanal's words echo Psalm 68:19", "contours"]
+                }
+            ],
+            points: [
+                { text: "Daily, you have never gone on break from breathing.", scriptures: ["Psalm 68:19", "Breathing"] },
+                { text: "Daily, you have never gone on break from breathing.", scriptures: ["Psalm 68:19"] },
+                { text: "If you believe say a loud amen", scriptures: ["God"] },
+                { text: "[Live Transcript]", scriptures: ["Psalm 68:19"] },
+                { text: "Psalm 68:19", scriptures: ["Psalm 68:19"] },
+                { text: "[John 14:19]", scriptures: ["John 14:19"] }
+            ]
+        }
+
+        const clean = sanitizeLlmNoteDocument(dirty)
+        expect(clean.anchorScripture).toBeUndefined()
+        expect(clean.sections[0].scriptures).toEqual(["Psalms 68:19"])
+        expect(clean.sections[0].bullets).toEqual(["God daily loads us with benefits."])
+        expect(clean.points).toEqual([
+            { text: "Daily, you have never gone on break from breathing.", scriptures: ["Psalms 68:19"] }
+        ])
+
+        const grounded = sanitizeLlmNoteDocument(
+            {
+                title: "Thanksgiving Service",
+                anchorScripture: "John 15:9",
+                updatedAt: Date.now(),
+                sourceWords: 50,
+                mode: "llm" as const,
+                sections: [
+                    {
+                        id: "s1",
+                        heading: "Bless the Lord",
+                        paragraphs: ["Bless the Lord, O my soul, and thank the sustainer of your life."],
+                        scriptures: ["John 15:9", "Matthew 8:4", "Psalms 103:1"]
+                    }
+                ],
+                points: [
+                    { text: "We must be ready to give an answer for our hope.", scriptures: ["John 15:9", "1 Peter 3:15"] }
+                ]
+            },
+            "1 Peter 3:15 teaches us to be ready always to give an answer. Psalm 103:1 says bless the Lord O my soul."
+        )
+        expect(grounded.anchorScripture).toBeUndefined()
+        expect(grounded.sections[0].scriptures).toEqual(expect.arrayContaining(["Psalms 103:1", "1 Peter 3:15"]))
+        expect(grounded.sections[0].scriptures).not.toContain("John 15:9")
+        expect(grounded.sections[0].scriptures).not.toContain("Matthew 8:4")
+        expect(grounded.points?.[0].scriptures).toEqual(["1 Peter 3:15"])
+    })
+
+    it("accepts paraphrased LFM2.5 summaries (~19% stem overlap) while rejecting template placeholders and ungrounded essays", () => {
+        const transcript =
+            "Welcome to 2026 end of year Thanksgiving service. We must be able to give anyone the reason for anything we are doing. Otherwise we soon be tired of doing it. 1 Peter 3 verse 15. Sanctify the Lord God in your heart and be ready always to give an answer to every man that asketh you a reason of the hope that is in you with meekness and fear. Why are we giving thanks to God as a church? Psalm 103 verse 1. Bless the Lord O my soul. Who has been your sustainer and provider?"
+
+        const paraphrasedDoc = {
+            title: "Thanksgiving Reflection",
+            updatedAt: Date.now(),
+            sourceWords: 95,
+            mode: "llm" as const,
+            sections: [
+                {
+                    id: "s1",
+                    heading: "Gratitude and Purpose",
+                    paragraphs: [
+                        "Gratitude reminds believers of faithful provision and calls every member to prepare thoughtful answers about spiritual hope and devotion in the community."
+                    ],
+                    scriptures: ["Psalm 103:1"]
+                }
+            ]
+        }
+        expect(isValidLlmNoteDocument(paraphrasedDoc, transcript)).toBe(true)
+        expect(diagnoseLlmNoteDocument(paraphrasedDoc, transcript).valid).toBe(true)
+
+        const placeholderLeak = {
+            title: "Thanksgiving Service",
+            updatedAt: Date.now(),
+            sourceWords: 95,
+            mode: "llm" as const,
+            sections: [
+                {
+                    id: "s1",
+                    heading: "Point Topic",
+                    paragraphs: ["Takeaway point from transcript."]
+                }
+            ]
+        }
+        expect(diagnoseLlmNoteDocument(placeholderLeak, transcript)).toEqual({ valid: false, reason: "prompt_leak" })
+
+        const ungroundedEssay = {
+            title: "Modern Software Architecture",
+            updatedAt: Date.now(),
+            sourceWords: 95,
+            mode: "llm" as const,
+            sections: [
+                {
+                    id: "s1",
+                    heading: "Distributed Consensus",
+                    paragraphs: [
+                        "Microservices communicate across Kubernetes clusters using encrypted gRPC pipelines, observability telemetry, and automated deployment pipelines."
+                    ]
+                }
+            ]
+        }
+        expect(isValidLlmNoteDocument(ungroundedEssay, transcript)).toBe(false)
     })
 })
