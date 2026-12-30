@@ -17,6 +17,7 @@ export const audioLevelStore = writable<number>(0.0)
 
 const TSTT_VARIANTS = new Set<string>(["cohere-nano-q4"])
 const TINYASR_VARIANTS = new Set<string>(["tinyasr-en"])
+const MISKAL_VARIANTS = new Set<string>(["miskal-en"])
 const KIRINKI_VARIANTS = new Set<string>(["kirinki-110m"])
 const SHERPA_VARIANTS = new Set<string>(["peel-listen-1", "sherpa-parakeet-v2-en"])
 const EARSHOT_VARIANTS = new Set<string>(["earshot-nano-q4"])
@@ -53,6 +54,7 @@ export function resolveSttVariant(): SttModelVariant {
         raw &&
         (SHERPA_VARIANTS.has(raw) ||
             TINYASR_VARIANTS.has(raw) ||
+            MISKAL_VARIANTS.has(raw) ||
             KIRINKI_VARIANTS.has(raw) ||
             CLOUD_VARIANTS.has(raw) ||
             EARSHOT_VARIANTS.has(raw) ||
@@ -73,6 +75,7 @@ export function isEarshotVariant(variant: string = resolveSttVariant()): boolean
 export function resolveSttEngine(): string {
     const variant = resolveSttVariant()
     if (TINYASR_VARIANTS.has(variant)) return "tinyasr"
+    if (MISKAL_VARIANTS.has(variant)) return "miskal"
     if (KIRINKI_VARIANTS.has(variant)) return "kirinki"
     if (SHERPA_VARIANTS.has(variant)) return "sherpa"
     if (variant === "speechmatics-realtime") return "speechmatics"

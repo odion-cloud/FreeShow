@@ -24,6 +24,7 @@ export type SttModelVariant =
     | "openai-transcribe"
     | "peel-listen-1"
     | "tinyasr-en"
+    | "miskal-en"
     | "kirinki-110m"
     | "sherpa-parakeet-v2-en"
     | "cohere-nano-q4"

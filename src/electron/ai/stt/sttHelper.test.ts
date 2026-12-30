@@ -177,6 +177,7 @@ describe("sherpa hotwords & model registry", () => {
     it("registers the curated < 1 GB model list including Peel, TinyASR, Kirinki, and Minko", () => {
         expect(STT_MODEL_REGISTRY["peel-listen-1"]?.runtime).toBe("sherpa")
         expect(STT_MODEL_REGISTRY["tinyasr-en"]?.runtime).toBe("tinyasr")
+        expect(STT_MODEL_REGISTRY["miskal-en"]?.runtime).toBe("miskal")
         expect(STT_MODEL_REGISTRY["kirinki-110m"]?.runtime).toBe("kirinki")
         expect(STT_MODEL_REGISTRY["sherpa-parakeet-v2-en"]?.runtime).toBe("sherpa")
         expect(STT_MODEL_REGISTRY["sherpa-parakeet-v2-en"]?.archiveUrl).toContain("parakeet-tdt-0.6b-v2-int8")
