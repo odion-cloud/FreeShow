@@ -64,6 +64,10 @@ export function isKirinkiModelId(modelId: string): boolean {
     return STT_MODEL_REGISTRY[modelId]?.runtime === "kirinki"
 }
 
+export function isMiskalModelId(modelId: string): boolean {
+    return STT_MODEL_REGISTRY[modelId]?.runtime === "miskal"
+}
+
 export function isEarshotRuntimeReady(earshotRuntimeDir: string): boolean {
     try {
         const stamp = fs.readFileSync(path.join(earshotRuntimeDir, ".version"), "utf8").trim()
@@ -152,7 +156,7 @@ export class SttModelSetupManager {
     }
 
     static isPlatformSupported(modelId?: string): boolean {
-        return !modelId || isTsttModelId(modelId) || isEarshotModelId(modelId) || isAddonModelId(modelId) || isSherpaModelId(modelId) || isBrainModelId(modelId) || isTinyAsrModelId(modelId) || isKirinkiModelId(modelId)
+        return !modelId || isTsttModelId(modelId) || isEarshotModelId(modelId) || isAddonModelId(modelId) || isSherpaModelId(modelId) || isBrainModelId(modelId) || isTinyAsrModelId(modelId) || isKirinkiModelId(modelId) || isMiskalModelId(modelId)
     }
 
     static async downloadModelPackage(modelId: string, outputFolder: string, tsttRuntimeDir: string, modeHint?: string) {
@@ -779,6 +783,15 @@ export class SttModelSetupManager {
                 const file = path.join(modelDir, f)
                 return fs.existsSync(file) && fs.statSync(file).size > 256
             })
+            return ok ? "ok" : "missing"
+        }
+
+        if (def.runtime === "miskal") {
+            const fry = path.join(modelDir, "miskal-en.fry")
+            const spm = path.join(modelDir, "spm-en-1024-v1.model")
+            const ok =
+                fs.existsSync(fry) && fs.statSync(fry).size > 1_000_000 &&
+                fs.existsSync(spm) && fs.statSync(spm).size > 1_000
             return ok ? "ok" : "missing"
         }
 
