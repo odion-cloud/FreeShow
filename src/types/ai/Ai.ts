@@ -1,4 +1,4 @@
-export type AIProviderId = "local_llama" | "ollama" | "anthropic" | "openai" | "google"
+export type AIProviderId = "local_llama" | "openai_compat" | "ollama" | "anthropic" | "openai" | "google"
 export type AiKeyId = AIProviderId | "deepgram" | "speechmatics" | "assemblyai" | "elevenlabs" | "groq"
 export type AiFeatureState = "starting" | "listening" | "paused" | "stopped" | "error" | "llm_paused"
 export type SanctuaryScene = "speech" | "music_mixed" | "worship" | "crowd_reaction" | "prayer"

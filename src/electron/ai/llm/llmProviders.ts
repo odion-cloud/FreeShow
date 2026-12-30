@@ -5,9 +5,11 @@ import { googleProvider } from "./providers/google"
 import { localLlamaProvider } from "./providers/localLlama"
 import { ollamaProvider } from "./providers/ollama"
 import { openaiProvider } from "./providers/openai"
+import { openaiCompatProvider } from "./providers/openaiCompat"
 
 export const llmProviders = {
     local_llama: localLlamaProvider,
+    openai_compat: openaiCompatProvider,
     anthropic: anthropicProvider,
     openai: openaiProvider,
     google: googleProvider,
@@ -20,7 +22,7 @@ export function getLLMProvider(id: AIProviderId) {
 
 function resolveApiKey(providerId: AIProviderId) {
     const key = getAiKey(providerId)
-    if (!key && providerId !== "ollama" && providerId !== "local_llama") throw new Error("Missing API key")
+    if (!key && providerId !== "ollama" && providerId !== "local_llama" && providerId !== "openai_compat") throw new Error("Missing API key")
     return key
 }
 

@@ -24,6 +24,7 @@
     const providerOptions = [
         { value: "none", label: translateText("main.none") },
         { value: "local_llama", label: "Local - Tiny Brain (Built-in GGUF)" },
+        { value: "openai_compat", label: "Local - Atomic Chat / OpenAI-Compatible" },
         { value: "ollama", label: "Local - Ollama" },
         { value: "anthropic", label: "Anthropic (Claude)" },
         { value: "openai", label: "OpenAI (GPT)" },
@@ -92,7 +93,7 @@
     }
 
     async function saveKey() {
-        if (!keyInput || provider === "none" || provider === "ollama" || provider === "local_llama") return
+        if (!keyInput || provider === "none" || provider === "ollama" || provider === "local_llama" || provider === "openai_compat") return
 
         const isValid = await requestMain(Main.AI_SET_KEY, { providerId: provider, key: keyInput })
         if (!isValid) {
@@ -113,6 +114,8 @@
     <!-- explicitly no LLM - detection runs on speech-to-text alone -->
 {:else if provider === "local_llama"}
     <!-- runs offline inside llama-server using GGUF models downloaded in Settings -> Smart -> Models -->
+{:else if provider === "openai_compat"}
+    <MaterialTextInput label="Server URL (Atomic Chat / LM Studio)" value={llmOptions.baseUrl || "http://localhost:1337/v1"} on:change={(e) => updateLlmOption("baseUrl", e.detail)} />
 {:else if provider === "ollama"}
     <!-- no API key: everything runs on the local ollama server - just make sure the model is pulled -->
 {:else}

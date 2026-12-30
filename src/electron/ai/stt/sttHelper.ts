@@ -28,6 +28,18 @@ export interface TranscriptionDriver {
     getLoopback?(): Promise<{ rawPcm16: Uint8Array; cleanPcm16: Uint8Array; sampleRate: number; durationMs: number; health?: AudioHealthMetrics } | null> | { rawPcm16: Uint8Array; cleanPcm16: Uint8Array; sampleRate: number; durationMs: number; health?: AudioHealthMetrics } | null
 }
 
+export interface RustScriptureEvent {
+    reference: string
+    book?: string
+    chapter?: number
+    verse?: number
+    endVerse?: number | null
+    kind?: string
+    confidence: number
+    autoPresent?: boolean
+    verseText?: string
+}
+
 export interface DriverCallbacks {
     onSegment: (segment: TranscriberSegment) => void
     onError: (message: string) => void
@@ -35,6 +47,7 @@ export interface DriverCallbacks {
     onVadState?: (vadState: "listening" | "speaking" | "processing") => void
     onScene?: (scene: SttScene, subLabel?: string) => void
     onAudioHealth?: (health: AudioHealthMetrics) => void
+    onScripture?: (ev: RustScriptureEvent) => void
 }
 
 export const SEAM_MATCH_MAX_WORDS = 8

@@ -235,105 +235,52 @@ export class SpeechToText {
 
         await this.stopEarshotSession()
 
-        aiSttStatus.set({ state: "starting", message: "Connecting microphone..." })
-        const captured = await this.restartCapture(operationId)
-        if (operationId !== this.sessionToken) {
-            this.stopCapture()
-            return { ok: false, aborted: true }
-        }
-        if (!captured.ok) {
-            aiSttStatus.set({ state: "error", message: captured.error || "Could not access microphone." })
-            return captured
-        }
-
+        // Start STT engine FIRST before opening mic so zero stale/pre-start audio buffers accumulate during warmup!
         aiSttStatus.set({ state: "starting", message: `Loading ${variant} engine...` })
+        this.ipcPcmQueue = []
+        this.ipcPcmBytes = 0
+        this.vadPreRollQueue = []
         const started = await this.restartEngine(operationId)
         if (operationId !== this.sessionToken) {
             this.stopCapture()
             return { ok: false, aborted: true }
         }
-
         if (!started.ok) {
             this.stopCapture()
             aiSttStatus.set({ state: "error", message: started.error || `Could not start ${variant}.` })
             return started
         }
 
+        aiSttStatus.set({ state: "starting", message: "Connecting microphone..." })
+        this.ipcPcmQueue = []
+        this.ipcPcmBytes = 0
+        this.vadPreRollQueue = []
+        const captured = await this.restartCapture(operationId)
+        if (operationId !== this.sessionToken) {
+            this.stopCapture()
+            return { ok: false, aborted: true }
+        }
+        if (!captured.ok) {
+            sendMain(Main.AI_LISTEN_STOP)
+            aiSttStatus.set({ state: "error", message: captured.error || "Could not access microphone." })
+            return captured
+        }
+
         return { ok: true }
     }
 
     /**
-     * Immediate 0 ms hardware/worker gate pause without tearing down warm sessions or reloading models.
+     * Pause and Stop perform the exact same clean shutdown & audio buffer flush
+     * so no lingering words ever transcribe after pausing or on the next start.
      */
     static pause() {
-        if (this.isPaused) return
-        this.isPaused = true
         sttTempDisabled.set(true)
-        this.sessionToken++ // Cancels any in-flight startup promises cleanly
-
-        if (this.earshotSession?.pause) {
-            this.earshotSession.pause()
-        }
-
-        this.captureNode?.port.postMessage({ muted: true, reset: true })
-        this.vadPreRollQueue = []
-        this.lastVadSpeechAt = 0
-        this.sileroSpeechActive = false
-        Transcript.resetPendingBuffers()
-        this.stream?.getTracks().forEach((t) => {
-            t.enabled = false
-        })
-        this.systemStream?.getTracks().forEach((t) => {
-            t.enabled = false
-        })
-        void this.sileroVad?.pause().catch(() => {})
-        void this.ac?.suspend().catch(() => {})
-
-        sendMain(Main.AI_LISTEN_PAUSE, { token: this.sessionToken })
-        Transcript.push({ text: "", interim: true })
-        vadState.set("listening")
-        aiSttStatus.set({ ...get(aiSttStatus), state: "paused", vadState: "listening" })
-        addAiActivityLog("info", "stt", "Listening paused (0 ms mute gate).")
+        this.disable()
+        addAiActivityLog("info", "stt", "Listening stopped & audio buffers flushed.")
     }
 
     static async resume() {
-        if (!this.isPaused) {
-            return this.enable()
-        }
-        // If user switched speech models / language / style while paused, perform a clean full restart
-        // on the new engine so the old model never resumes or drains pre-pause buffered audio.
-        if (this.loadedEngineSignature !== this.getEngineSignature()) {
-            return this.enable()
-        }
-        if (!this.ac && !this.earshotSession) {
-            return this.enable()
-        }
-
-        this.isPaused = false
-        sttTempDisabled.set(false)
-        this.vadPreRollQueue = []
-        this.lastVadSpeechAt = 0
-        this.sileroSpeechActive = false
-        Transcript.resetPendingBuffers()
-
-        if (this.earshotSession?.resume) {
-            this.earshotSession.resume()
-        }
-
-        this.stream?.getTracks().forEach((t) => {
-            t.enabled = true
-        })
-        this.systemStream?.getTracks().forEach((t) => {
-            t.enabled = true
-        })
-        sendMain(Main.AI_LISTEN_RESUME, { token: this.sessionToken })
-        this.captureNode?.port.postMessage({ muted: false, reset: true })
-        await this.ac?.resume().catch(() => {})
-        await this.sileroVad?.start().catch(() => {})
-
-        aiSttStatus.set({ ...get(aiSttStatus), state: "listening" })
-        addAiActivityLog("info", "stt", "Listening resumed cleanly.")
-        return { ok: true }
+        return this.enable()
     }
 
     /** Captures 10s of pulpit audio from the active capture graph to enroll WeSpeaker Pastor Voice Lock. */
@@ -690,6 +637,11 @@ export class SpeechToText {
     static disable() {
         this.sessionToken++
         this.isPaused = false
+        this.ipcPcmQueue = []
+        this.ipcPcmBytes = 0
+        this.vadPreRollQueue = []
+        this.enrollingBuffers = null
+        Transcript.resetPendingBuffers()
         void this.stopEarshotSession()
         sendMain(Main.AI_LISTEN_STOP)
         this.stopCapture()

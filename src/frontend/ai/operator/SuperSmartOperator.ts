@@ -9,6 +9,7 @@ import { clearAll, clearSlide } from "../../components/output/clear"
 import { activeDrawerTab, activePage, activeShow, addAiActivityLog, ai, drawer, outLocked, shows, showsCache, sortedShowsList } from "../../stores"
 import { newToast } from "../../utils/common"
 import { ChatAction } from "../manager/ChatAction"
+import { planBrainOperatorActions } from "../llm/brainAssistant"
 import {
     findBestShowMatch,
     matchActiveShowLyricSlide,
@@ -244,6 +245,27 @@ export class SuperSmartOperator {
 
             this.dispatchCommand(cmd, t0, latestFinalSentence || rawText)
             return true
+        }
+
+        // L2 Local Brain Tool-Calling escalation (divemakeup-inspired): only on explicit multi-step operator intent
+        if (isFinal && /\b(?:find|create|generate|make\s+a\s+slide|build\s+a\s+show|show\s+from\s+summary|open\s+and)\b/i.test(rawText) && !this.isCoolingDown(`l2:${rawText.slice(0, 32).toLowerCase()}`)) {
+            const showList: ShowCandidate[] = get(sortedShowsList)?.length
+                ? get(sortedShowsList).map((s: any) => ({ id: s.id, name: s.name }))
+                : Object.entries(get(shows) || {}).map(([id, s]: [string, any]) => ({ id, name: s?.name || "" }))
+            void planBrainOperatorActions(rawText, showList.map((s) => s.name), true).then((plan) => {
+                if (!plan || !this.isEnabled() || this.isHumanTakeoverActive()) return
+                for (const step of plan.actions) {
+                    if (step.tool === "clear_all") this.dispatchCommand({ kind: "clear_all", dedupKey: "clear_all" }, t0, rawText)
+                    else if (step.tool === "clear_slide") this.dispatchCommand({ kind: "clear_slide", dedupKey: "clear_slide" }, t0, rawText)
+                    else if (step.tool === "next_slide") this.dispatchCommand({ kind: "next_slide", dedupKey: "next_slide" }, t0, rawText)
+                    else if (step.tool === "prev_slide") this.dispatchCommand({ kind: "prev_slide", dedupKey: "prev_slide" }, t0, rawText)
+                    else if (step.tool === "open_show" && step.query) {
+                        this.dispatchCommand({ kind: "open_show", query: step.query, playFirstSlide: true, dedupKey: `open_show:${step.query.toLowerCase()}` }, t0, rawText)
+                    } else if (step.tool === "create_slide_point" && (step.body || step.title)) {
+                        this.dispatchCommand({ kind: "record_point", projectLive: true, dedupKey: "record_point:live" }, t0, step.body || step.title || rawText)
+                    }
+                }
+            })
         }
 
         // Real-time local Lyrics Follower for the currently active Show (runs <1ms, zero API cost)

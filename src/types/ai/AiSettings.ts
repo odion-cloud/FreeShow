@@ -175,6 +175,7 @@ export interface SttEngineOptions {
 interface LlmSettings {
     provider?: string
     model?: string
+    baseUrl?: string
 }
 
 export type ConfidenceLevels = "ask" | "highest" | "high" | "medium"

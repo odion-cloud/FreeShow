@@ -51,9 +51,13 @@ export function normalizeNumbers(text: string, bookNames?: string[]): string {
     let normalized = text.toLowerCase()
     const bookFirstWords = bookNames?.length ? new Set(bookNames.map((b) => b.toLowerCase().split(/\s+/)[0])) : null
 
-    // 0. Spoken "oh"/"o"/"zero" 3-digit hundreds ("1 o 3" -> "103", "one oh three" -> "103", "one zero five" -> "105")
-    normalized = normalized.replace(/\b(one|1)\s+(?:oh|o|zero|0)\s+(one|two|three|four|five|six|seven|eight|nine|[1-9])\b/giu, (_m, _h, u) => {
-        const unitVal = ALL_NUMBER_WORDS[u.toLowerCase()] ?? parseInt(u, 10)
+    // 0. Spoken & fused "oh"/"o"/"zero" 3-digit hundreds ("1 o3", "1 03", "1o3", "1 o 3", "one oh three" -> "103")
+    normalized = normalized.replace(/\b(one|1)\s*(?:oh|o|zero|0)\s*([1-9])\b/giu, (_m, _h, u) => {
+        const unitVal = parseInt(u, 10)
+        return Number.isFinite(unitVal) ? String(100 + unitVal) : _m
+    })
+    normalized = normalized.replace(/\b(one|1)\s+(?:oh|o|zero|0)\s+(one|two|three|four|five|six|seven|eight|nine)\b/giu, (_m, _h, u) => {
+        const unitVal = ALL_NUMBER_WORDS[u.toLowerCase()]
         return Number.isFinite(unitVal) ? String(100 + unitVal) : _m
     })
 

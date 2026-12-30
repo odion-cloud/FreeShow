@@ -244,6 +244,28 @@ export class AiManager {
         })
     }
 
+    /**
+     * Handles real-time scripture detections pushed straight from native Rust `freeshow-smart` SSE.
+     * Explicit/BM25 Rust matches present immediately without waiting for secondary TS scans.
+     */
+    static handleRustScripture(ev: { reference: string; confidence: number; kind?: string; autoPresent?: boolean }) {
+        if (!ev?.reference || !get(ai)?.enabled) return
+        const targetBible = this.resolveActiveBible()
+        if (!targetBible) return
+        const conf = ev.kind === "explicit_ref" || ev.kind === "single_chapter_ref" ? Math.max(96, Number(ev.confidence || 96)) : Number(ev.confidence || 80)
+        this.newMatch(
+            {
+                type: "scripture",
+                content: ev.reference,
+                confidence: conf,
+                scriptureTranslation: targetBible.selectedBibleId,
+                ...(ev.kind === "quote_match" ? { scriptureMatchType: "content" as const } : {})
+            },
+            { isContextual: ev.kind === "goto_verse" || ev.kind === "next_verse" || ev.kind === "prev_verse" }
+        )
+        this.lastMatch = Date.now()
+    }
+
     static revertLastAutoPlay(): boolean {
         if (!get(aiCanRevertAutoPlay) && !this.previousSlideSnapshot && !this.liveContent) return false
 

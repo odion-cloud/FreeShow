@@ -25,6 +25,7 @@ export enum ToMain {
     // AI
     AI_STATUS = "AI_STATUS",
     AI_TRANSCRIPT = "AI_TRANSCRIPT",
+    AI_SCRIPTURE = "AI_SCRIPTURE",
     // Unified provider callbacks
     PROVIDER_CONNECT = "PROVIDER_CONNECT",
     PROVIDER_PROJECTS = "PROVIDER_PROJECTS",
@@ -87,6 +88,7 @@ export interface ToMainSendPayloads {
         sceneSubLabel?: string
         audioHealth?: import("../ai/AiSettings").AudioHealthMetrics
     }
+    [ToMain.AI_SCRIPTURE]: import("../../electron/ai/stt/sttHelper").RustScriptureEvent
     [ToMain.AI_TRANSCRIPT]: {
         text: string
         interim?: boolean

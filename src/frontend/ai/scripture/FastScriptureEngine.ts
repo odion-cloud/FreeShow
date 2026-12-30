@@ -1067,6 +1067,6 @@ export function evaluateAutoPlayPolicy(
     // Spoken verse content/word matches typically score 80–95 when strongly quoted; honor Auto-Present
     // while keeping weaker topical matches in the Detection Queue.
     const effectiveCutoff = match.scriptureMatchType === "content" ? Math.min(rawCutoff, confidence === "highest" ? 80 : confidence === "high" ? 72 : 55) : rawCutoff
-    // Allow exact boundary match for high (75+) & medium (50+), while keeping highest strictly > 95 (96+)
-    return confidence === "highest" && match.scriptureMatchType !== "content" ? match.confidence > effectiveCutoff : match.confidence >= effectiveCutoff
+    // Allow boundary match (95+ highest, 75+ high, 50+ medium) so explicit 95-100% detections always auto-present instantly!
+    return match.confidence >= effectiveCutoff
 }

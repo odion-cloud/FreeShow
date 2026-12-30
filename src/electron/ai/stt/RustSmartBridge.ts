@@ -1,7 +1,7 @@
 import http from "http"
 import type { AudioHealthMetrics, SttEngineOptions } from "../../../types/ai/AiSettings"
 import { SMART_MODULE_PORT, SmartModuleManager } from "../setup/SmartModuleManager"
-import type { DriverCallbacks, SttScene, TranscriptionDriver } from "./sttHelper"
+import type { DriverCallbacks, RustScriptureEvent, SttScene, TranscriptionDriver } from "./sttHelper"
 
 const COALESCE_BYTES = 1920 // ~60ms @ 16 kHz mono PCM16
 
@@ -60,7 +60,8 @@ export class RustSmartBridge implements TranscriptionDriver {
         private onInterim?: DriverCallbacks["onInterim"],
         private onVadState?: DriverCallbacks["onVadState"],
         private onScene?: (scene: SttScene) => void,
-        _onAudioHealth?: (health: AudioHealthMetrics) => void
+        _onAudioHealth?: (health: AudioHealthMetrics) => void,
+        private onScripture?: (ev: RustScriptureEvent) => void
     ) {}
 
     async start(): Promise<void> {
@@ -159,6 +160,21 @@ export class RustSmartBridge implements TranscriptionDriver {
             case "scene":
                 if (ev.scene) this.onScene?.(ev.scene as SttScene)
                 break
+            case "scripture":
+                if (ev.reference) {
+                    this.onScripture?.({
+                        reference: String(ev.reference),
+                        book: ev.book ? String(ev.book) : undefined,
+                        chapter: typeof ev.chapter === "number" ? ev.chapter : undefined,
+                        verse: typeof ev.verse === "number" ? ev.verse : undefined,
+                        endVerse: typeof ev.endVerse === "number" ? ev.endVerse : null,
+                        kind: ev.kind ? String(ev.kind) : undefined,
+                        confidence: Number(ev.confidence || 0),
+                        autoPresent: Boolean(ev.autoPresent),
+                        verseText: ev.verseText ? String(ev.verseText) : undefined
+                    })
+                }
+                break
             case "error":
                 if (ev.message) this.onError(String(ev.message))
                 break
@@ -229,10 +245,8 @@ export class RustSmartBridge implements TranscriptionDriver {
     }
 
     pause(): void {
-        this.paused = true
-        this.pendingChunks = []
-        this.pendingBytes = 0
-        void postJson("/stt/pause").catch(() => {})
+        // Pause and Stop behave identically: stop SSE + flush all pending audio + stop Rust STT immediately
+        void this.stop()
         this.onVadState?.("listening")
     }
 

@@ -5,6 +5,7 @@ import { addAiActivityLog, ai, aiScene, aiSceneMeta, sttTempDisabled, sttTranscr
 import { newToast } from "../../utils/common"
 import { AiManager } from "../manager/AiManager"
 import { correctTheologicalTerms } from "../scripture/phoneticCorrector"
+import { applyPersonalDictionary } from "../llm/personalDictionary"
 import { filterForeignHallucinations } from "../../../electron/ai/stt/sttHelper"
 import { scheduleLiveSummaryNotes } from "../notes/summaryNotes"
 import { trimWordsTail } from "../notes/noteFormatter"
@@ -111,7 +112,8 @@ export class Transcript {
         const rawTextPart = guardedRaw.trim()
         // Ignore transient empty interims between partial and final unless an explicit utterance boundary was signaled
         if (part.interim && !rawTextPart && !part.utteranceEnd) return
-        const textPart = correctTheologicalTerms(rawTextPart)
+        const personalTerms = [...(cfg.stt?.pastorNames || []), ...(cfg.stt?.customChurchTerms || [])]
+        const textPart = applyPersonalDictionary(correctTheologicalTerms(rawTextPart), personalTerms)
         const utteranceId = SttTelemetry.nextOrCurrentUtteranceId(!part.interim, partialRecvAt)
 
         // Unified Acoustic + Lexical Scene Transitions (Crowd Shouts "Amen!" + Prayer Mode)

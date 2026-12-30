@@ -1507,6 +1507,8 @@ describe("Psalm 103, verse 1 & Prayer Mode exit", () => {
 
         for (const [id, text, expected] of [
             ["u-tiny", "Why are we given thanks to God as a church? Psalm 1 O 3 ver 1.", "Psalm 103:1"],
+            ["u-tiny-fused1", "psalm 1 o3 verse 1", "Psalm 103:1"],
+            ["u-tiny-fused2", "psalm 1 03 verse 3", "Psalm 103:3"],
             ["u-peel", "Giving thanks to God as a church. Psalm one oh three, verse one. Bless the Lord who my soul.", "Psalm 103:1"],
             ["u-kirinki", "Why Are we giving thanks to God? as a church, Some one oh three was one. Blessed and Lord who my soul", "Psalm 103:1"],
             ["u-ps119", "Turn to Psalm one nineteen verse 11.", "Psalm 119:11"]
@@ -1524,5 +1526,8 @@ describe("Psalm 103, verse 1 & Prayer Mode exit", () => {
             })
             expect(commits, `${id}: ${text}`).toEqual([expected])
         }
+
+        // Exact boundary 95% auto-presents immediately under "highest"
+        expect(evaluateAutoPlayPolicy({ type: "scripture", content: "Psalm 103:1", confidence: 95 }, { confidence: "highest" })).toBe(true)
     })
 })

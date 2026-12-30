@@ -214,7 +214,8 @@ export class SpeechToText {
                     callbacks.onInterim,
                     callbacks.onVadState,
                     callbacks.onScene,
-                    callbacks.onAudioHealth
+                    callbacks.onAudioHealth,
+                    callbacks.onScripture
                 )
             }
         }
@@ -337,6 +338,10 @@ export class SpeechToText {
                 console.error("STT error:", message)
                 void this.stopInternal(false)
                 sendToMain(ToMain.AI_STATUS, { state: "error", message: sanitizeError(message) })
+            },
+            onScripture: (ev) => {
+                if (token !== this.sessionToken || this.currentState !== "listening") return
+                sendToMain(ToMain.AI_SCRIPTURE, ev)
             }
         }
     }

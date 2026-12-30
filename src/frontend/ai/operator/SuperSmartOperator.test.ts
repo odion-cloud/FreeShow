@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { performance } from "perf_hooks"
 import { findBestShowMatch, matchActiveShowLyricSlide, parseSuperSmartReflex } from "./SuperSmartReflex"
+import { applyPersonalDictionary } from "../llm/personalDictionary"
 
 describe("SuperSmartOperator local zero-model reflex engine", () => {
     it("parses core tech-team commands deterministically in under 5ms", () => {
@@ -64,5 +65,12 @@ describe("SuperSmartOperator local zero-model reflex engine", () => {
         expect(hit).not.toBeNull()
         expect(hit!.index).toBe(1)
         expect(hit!.group).toBe("Chorus")
+    })
+
+    it("parses timer reflex cues and applies Levenshtein-guarded personal dictionary repair", () => {
+        expect(parseSuperSmartReflex("start the timer please")?.kind).toBe("timer_control")
+        expect(parseSuperSmartReflex("pause the countdown")?.kind).toBe("timer_control")
+        expect(parseSuperSmartReflex("reset the timer")?.kind).toBe("timer_control")
+        expect(applyPersonalDictionary("Pastor Oyedepoh spoke at Cananland", ["Oyedepo", "Canaanland"])).toBe("Pastor Oyedepo spoke at Canaanland")
     })
 })

@@ -723,5 +723,8 @@ export const mainResponses: MainResponses = {
             addAiActivityLog("info", "stt", data.message)
         }
     },
-    [ToMain.AI_TRANSCRIPT]: (data) => Transcript.push(data)
+    [ToMain.AI_TRANSCRIPT]: (data) => Transcript.push(data),
+    [ToMain.AI_SCRIPTURE]: (data) => {
+        void import("../ai/manager/AiManager").then(({ AiManager }) => AiManager.handleRustScripture(data))
+    }
 }
