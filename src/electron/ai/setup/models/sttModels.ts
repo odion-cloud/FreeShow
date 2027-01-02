@@ -792,17 +792,12 @@ export class SttModelSetupManager {
         }
 
         if (def.runtime === "tinyasr") {
-            const isSpark = def.id === "tinyasr-spark-en"
-            const hasModel = isSpark
-                ? (fs.existsSync(path.join(modelDir, "spark-en.tzf")) && fs.statSync(path.join(modelDir, "spark-en.tzf")).size > 1_000_000) ||
-                  (fs.existsSync(path.join(modelDir, "spark-en.tzf.bin")) && fs.statSync(path.join(modelDir, "spark-en.tzf.bin")).size > 1_000_000)
-                : (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf.gz")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf.gz")).size > 1_000_000) ||
-                  (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf")).size > 1_000_000)
-            const sharedVad = path.join(path.dirname(modelDir), "tinyasr-en", "silero_vad.onnx")
+            const hasModel =
+                (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf.gz")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf.gz")).size > 1_000_000) ||
+                (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf")).size > 1_000_000)
             const hasVad =
                 (fs.existsSync(path.join(modelDir, "silero_vad.onnx.gz")) && fs.statSync(path.join(modelDir, "silero_vad.onnx.gz")).size > 100_000) ||
-                (fs.existsSync(path.join(modelDir, "silero_vad.onnx")) && fs.statSync(path.join(modelDir, "silero_vad.onnx")).size > 100_000) ||
-                (fs.existsSync(sharedVad) && fs.statSync(sharedVad).size > 100_000)
+                (fs.existsSync(path.join(modelDir, "silero_vad.onnx")) && fs.statSync(path.join(modelDir, "silero_vad.onnx")).size > 100_000)
             return hasModel && hasVad ? "ok" : "missing"
         }
 

@@ -5,7 +5,7 @@ import type { DriverCallbacks, RustScriptureEvent, SttScene, TranscriptionDriver
 
 const COALESCE_BYTES = 1920 // ~60ms @ 16 kHz mono PCM16
 
-function postJson(path: string, body?: Record<string, any>): Promise<{ status: number; data: any }> {
+function postJson(path: string, body?: Record<string, any>, timeoutMs = 35_000): Promise<{ status: number; data: any }> {
     return new Promise((resolve, reject) => {
         const payload = body ? JSON.stringify(body) : ""
         const req = http.request(
@@ -18,7 +18,7 @@ function postJson(path: string, body?: Record<string, any>): Promise<{ status: n
                     "Content-Type": "application/json",
                     "Content-Length": Buffer.byteLength(payload)
                 },
-                timeout: 35_000
+                timeout: timeoutMs
             },
             (res) => {
                 let raw = ""
@@ -254,13 +254,13 @@ export class RustSmartBridge implements TranscriptionDriver {
         this.pendingChunks = []
         this.pendingBytes = 0
         this.paused = false
-        void postJson("/stt/resume").catch(() => {})
+        void postJson("/stt/resume", undefined, 2500).catch(() => {})
     }
 
     flush(): void {
         if (this.stopped || this.paused) return
         if (this.pendingBytes > 0 && !this.inFlightAudio) this.flushAudioHttp()
-        void postJson("/stt/flush").catch(() => {})
+        void postJson("/stt/flush", undefined, 2500).catch(() => {})
     }
 
     async stop(): Promise<void> {
@@ -270,7 +270,7 @@ export class RustSmartBridge implements TranscriptionDriver {
         this.pendingBytes = 0
         this.closeSse()
         this.agent.destroy()
-        await postJson("/stt/stop").catch(() => {})
+        await postJson("/stt/stop", undefined, 2500).catch(() => {})
     }
 }
 

@@ -17,13 +17,14 @@ import { PastorVoiceLock } from "./voiceLock"
 export const audioLevelStore = writable<number>(0.0)
 
 const TSTT_VARIANTS = new Set<string>(["cohere-nano-q4"])
-const TINYASR_VARIANTS = new Set<string>(["tinyasr-en", "tinyasr-spark-en"])
+const TINYASR_VARIANTS = new Set<string>(["tinyasr-en"])
 const SHERPA_VARIANTS = new Set<string>(["peel-listen-1", "sherpa-parakeet-v2-en"])
 const EARSHOT_VARIANTS = new Set<string>(["earshot-nano-q4"])
 const CLOUD_VARIANTS = new Set<string>(["speechmatics-realtime", "assemblyai-v3", "elevenlabs-scribe-live", "deepgram-nova-3", "groq-whisper-turbo", "openai-transcribe"])
 
 // Graceful migration map for users whose saved settings.json still points to a pruned model
 const PRUNED_VARIANT_FALLBACK: Record<string, SttModelVariant> = {
+    "tinyasr-spark-en": "tinyasr-en",
     "miskal-en": "tinyasr-en",
     "kirinki-110m": "peel-listen-1",
     "earshot-large-q4": "earshot-nano-q4",
@@ -266,6 +267,9 @@ export class SpeechToText {
             return captured
         }
 
+        // Explicitly restore "listening" after mic capture connects (above set "starting: Connecting microphone..." after AI_LISTEN_START)
+        aiSttStatus.set({ state: "listening", message: "", aecMode: this.activeAecMode })
+        vadState.set("listening")
         return { ok: true }
     }
 
@@ -551,6 +555,10 @@ export class SpeechToText {
             return { ok: false, error: result?.error }
         }
 
+        if (!skipCapture) {
+            aiSttStatus.set({ state: "listening", message: "", aecMode: this.activeAecMode })
+            vadState.set("listening")
+        }
         return { ok: true }
     }
 
@@ -698,7 +706,37 @@ export class SpeechToText {
 
         for (let attempt = 0; attempt < retries; attempt++) {
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
+                // Guard against Chromium/WASAPI hanging on loopback echoCancellation="all" (2.5s timeout -> instant fallback to boolean true)
+                const stream = await new Promise<MediaStream>((resolve, reject) => {
+                    let settled = false
+                    const timer =
+                        echoCancellation === "all"
+                            ? setTimeout(() => {
+                                  if (settled) return
+                                  settled = true
+                                  const err = new Error("echoCancellation='all' timed out")
+                                  err.name = "OverconstrainedError"
+                                  reject(err)
+                              }, 2500)
+                            : null
+                    navigator.mediaDevices
+                        .getUserMedia({ audio: audioConstraints })
+                        .then((s) => {
+                            if (timer) clearTimeout(timer)
+                            if (settled) {
+                                s.getTracks().forEach((t) => t.stop())
+                                return
+                            }
+                            settled = true
+                            resolve(s)
+                        })
+                        .catch((e) => {
+                            if (timer) clearTimeout(timer)
+                            if (settled) return
+                            settled = true
+                            reject(e)
+                        })
+                })
                 const track = stream.getAudioTracks()[0]
                 const settings = (track?.getSettings?.() || {}) as Record<string, any>
                 console.info("[STT] Mic track settings:", {
