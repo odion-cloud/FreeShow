@@ -1530,4 +1530,78 @@ describe("Psalm 103, verse 1 & Prayer Mode exit", () => {
         // Exact boundary 95% auto-presents immediately under "highest"
         expect(evaluateAutoPlayPolicy({ type: "scripture", content: "Psalm 103:1", confidence: 95 }, { confidence: "highest" })).toBe(true)
     })
+
+    it("heals 'Isaiah 29:1 and 12' -> 'Isaiah 29:11-12' and blocks uncued regression from Isaiah 29:11 back to 29:1", () => {
+        const baseCache = createPhase1TestCache()
+        const isaCache: BibleCacheData = {
+            ...baseCache,
+            referenceIndex: new Map([
+                ...baseCache.referenceIndex.entries(),
+                ["isaiah 29", { bookName: "Isaiah", chapterNumber: 29, startVerseId: 1200, verseCount: 24 }]
+            ]),
+            bookNames: [...baseCache.bookNames, "Isaiah"]
+        }
+        const detector = new BibleSearchDetector(isaCache)
+        const engine = new FastScriptureEngine()
+
+        // 1. Pastor says "in Isaiah 29:11 and 12" -> Isaiah 29:11-12 (initial display: Isaiah 29:11)
+        const commits1: string[] = []
+        engine.process({
+            rawText: "In Isaiah 29:11 and 12 the vision of all is become unto you as the words of a book that is sealed",
+            utteranceId: "u-isa-1",
+            isFinal: true,
+            currentlyOutputted: null,
+            detector,
+            cacheData: isaCache,
+            onCommit: (d) => commits1.push(d.match.content)
+        })
+        expect(commits1).toEqual(["Isaiah 29:11-12"])
+        expect(splitRangeForInitialDisplay(commits1[0]).displayRef).toBe("Isaiah 29:11")
+
+        // 2. ASR mishears "Isaiah 29:1 and 12" -> heals cleanly to Isaiah 29:11-12 (NEVER Isaiah 29:1!)
+        const commits2: string[] = []
+        engine.process({
+            rawText: "in Isaiah 29:1 and 12",
+            utteranceId: "u-isa-2",
+            isFinal: true,
+            currentlyOutputted: "Isaiah 29:11",
+            detector,
+            cacheData: isaCache,
+            onCommit: (d) => commits2.push(d.match.content)
+        })
+        expect(commits2).toEqual(["Isaiah 29:11-12"])
+        expect(splitRangeForInitialDisplay(commits2[0]).displayRef).toBe("Isaiah 29:11")
+
+        // 3. While displaying Isaiah 29:11, uncued "Isaiah 29:1" or chapter-only "Isaiah 29" must NOT jump back to 29:1
+        const commits3: string[] = []
+        for (const [id, text] of [
+            ["u-isa-3", "Isaiah 29:1"],
+            ["u-isa-4", "as we read in Isaiah 29 about a sealed book"],
+            ["u-isa-5", "Isaiah chapter 29"]
+        ]) {
+            engine.process({
+                rawText: text,
+                utteranceId: id,
+                isFinal: true,
+                currentlyOutputted: "Isaiah 29:11",
+                detector,
+                cacheData: isaCache,
+                onCommit: (d) => commits3.push(d.match.content)
+            })
+        }
+        expect(commits3).toEqual([])
+
+        // 4. Explicit reset ("go back to Isaiah 29:1") MUST still be allowed
+        const commits4: string[] = []
+        engine.process({
+            rawText: "Now go back to Isaiah 29:1",
+            utteranceId: "u-isa-6",
+            isFinal: true,
+            currentlyOutputted: "Isaiah 29:11",
+            detector,
+            cacheData: isaCache,
+            onCommit: (d) => commits4.push(d.match.content)
+        })
+        expect(commits4).toEqual(["Isaiah 29:1"])
+    })
 })

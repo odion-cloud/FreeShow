@@ -58,10 +58,21 @@ export interface BibleCacheData {
 }
 
 export class BibleCacheManager {
+    private static readonly MAX_CACHED_BIBLES = 2
     private static caches: Map<string, BibleSearchDetector> = new Map()
     private static rawCaches: Map<string, BibleCacheData> = new Map()
     private static cachePromises: Map<string, Promise<BibleSearchDetector | null>> = new Map()
     private static ftsIndexedIds: Set<string> = new Set()
+
+    private static evictOldestIfNeeded(keepId: string) {
+        while (this.caches.size >= this.MAX_CACHED_BIBLES) {
+            const oldestKey = Array.from(this.caches.keys()).find((k) => k !== keepId)
+            if (!oldestKey) break
+            this.caches.delete(oldestKey)
+            this.rawCaches.delete(oldestKey)
+            this.cachePromises.delete(oldestKey)
+        }
+    }
 
     private static syncFtsIndexInBackground(bibleId: string, bible: Bible) {
         if (this.ftsIndexedIds.has(bibleId) || typeof window === "undefined") return
@@ -147,6 +158,7 @@ export class BibleCacheManager {
             const cacheData = await this.buildCacheAsync(bible)
             const searchCache = new BibleSearchDetector(cacheData)
 
+            this.evictOldestIfNeeded(bibleId)
             this.rawCaches.set(bibleId, cacheData)
             this.caches.set(bibleId, searchCache)
             this.syncFtsIndexInBackground(bibleId, bible)
@@ -154,7 +166,9 @@ export class BibleCacheManager {
         })()
 
         this.cachePromises.set(bibleId, promise)
-        return await promise
+        const result = await promise
+        if (!result) this.cachePromises.delete(bibleId)
+        return result
     }
 
     /**

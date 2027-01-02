@@ -166,23 +166,41 @@ export function normalizeReferences(text: string, cacheData: BibleCacheData): st
         return vEnd ? `${cleanBook} ${chap}:${vStart}-${vEnd}` : `${cleanBook} ${chap}:${vStart}`
     })
 
+    // 7c. Heal ASR slip "1 and 12" -> "11-12" in scripture positions ("Isaiah 29:1 and 12" -> "Isaiah 29:11-12", "verse 1 and 12" -> "verse 11-12")
+    normalized = normalized.replace(
+        new RegExp(`\\b((?:[1-3]\\s+)?[\\p{L}]+)(?:\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d{1,3})(?:\\s*[:.,]\\s*|\\s+(?:(?:${VERSE_PATTERN})\\s+)?)1\\s+(?:${JOINER_PATTERN})\\s+12\\b`, "giu"),
+        (match, book, chap) => {
+            const cleanBook = book.trim().replace(new RegExp(`\\s+(?:${CHAPTER_PATTERN})$`, "iu"), "")
+            const chapterData = cacheData.referenceIndex.get(`${cleanBook.toLowerCase()} ${chap}`)
+            if (chapterData && chapterData.verseCount < 12) return match
+            return `${cleanBook} ${chap}:11-12`
+        }
+    )
+    normalized = normalized.replace(new RegExp(`\\b(${VERSE_PATTERN})\\s+1\\s+(?:${JOINER_PATTERN})\\s+12\\b`, "giu"), "$1 11-12")
+
     // 8. Standard spoken reference conversion: "Mark chapter 8 and 22", "Luke 9 verse 1 and 2" or "Luke 9 1 and 2" -> "Luke 9:1-2"
-    const standardRefRegex = new RegExp(`\\b((?:[1-3]\\s+)?[\\p{L}]+?)(?:\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d+)[,\\s]+((?:${JOINER_PATTERN})|(?:${VERSE_PATTERN}))\\s+(\\d+)(?:\\s*(?:[-–—]|${RANGE_PATTERN}|${JOINER_PATTERN})\\s*(\\d+))?\\b`, "giu")
-    normalized = normalized.replace(standardRefRegex, (match, book, chap, joiner, vStart, vEnd) => {
+    const standardRefRegex = new RegExp(`\\b((?:[1-3]\\s+)?[\\p{L}]+?)(?:\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d+)[,\\s]+((?:${JOINER_PATTERN})|(?:${VERSE_PATTERN}))\\s+(\\d+)(?:\\s*([-–—]|${RANGE_PATTERN}|${JOINER_PATTERN})\\s*(\\d+))?\\b`, "giu")
+    normalized = normalized.replace(standardRefRegex, (match, book, chap, joiner, vStart, rangeSep, vEnd) => {
         const cleanBook = book.trim().replace(new RegExp(`\\s+(?:${CHAPTER_PATTERN})$`, "iu"), "")
         const joinerStr = (joiner || "").toLowerCase()
         const isJoinerWord = new RegExp(`^(?:${JOINER_PATTERN})$`, "i").test(joinerStr)
         // "Genesis 1 and 2" is two chapters, not chapter 1 verse 2 (when there's no trailing verse pair)
         if (!vEnd && isJoinerWord && Number(vStart) === Number(chap) + 1) return match
-        return vEnd && Number(vEnd) > Number(vStart) ? `${cleanBook} ${chap}:${vStart}-${vEnd}` : `${cleanBook} ${chap}:${vStart}`
+        const s = Number(vStart)
+        const e = vEnd ? Number(vEnd) : 0
+        const sepIsJoiner = Boolean(rangeSep) && new RegExp(`^(?:${JOINER_PATTERN})$`, "i").test(rangeSep.trim())
+        const maxSpan = sepIsJoiner ? 3 : 15
+        if (e > s && e <= s + maxSpan) return `${cleanBook} ${chap}:${s}-${e}`
+        return `${cleanBook} ${chap}:${s}`
     })
 
-    // 8b. Existing "Book Chap:Verse and Verse2" (e.g. "Luke 9:1 and 2" -> "Luke 9:1-2")
+    // 8b. Existing "Book Chap:Verse and Verse2" (e.g. "Luke 9:1 and 2" -> "Luke 9:1-2", "Isaiah 29:11 and 12" -> "Isaiah 29:11-12")
+    // Conjunction "and" only spans nearby verses (<=3) so unrelated/misheard distant numbers never merge into a wide range
     const colonAndVerseRegex = new RegExp(`\\b((?:[1-3]\\s+)?[\\p{L}]+)\\s+(\\d+):(\\d+)\\s+(?:${JOINER_PATTERN})\\s+(\\d+)\\b`, "giu")
     normalized = normalized.replace(colonAndVerseRegex, (match, book, chap, vStart, vEnd) => {
         const s = Number(vStart)
         const e = Number(vEnd)
-        if (e > s && e <= s + 15) return `${book.trim()} ${chap}:${s}-${e}`
+        if (e > s && e <= s + 3) return `${book.trim()} ${chap}:${s}-${e}`
         return match
     })
 
@@ -193,8 +211,8 @@ export function normalizeReferences(text: string, cacheData: BibleCacheData): st
         "(?!\\s+(?:days?|years?|weeks?|months?|hours?|minutes?|seconds?|times?|points?|things?|ways?|steps?|items?|reasons?|men|women|people|percent|dollars?|cents?|pounds?|euros?|naira|chapters?|books?|am|pm|o'clock)\\b)"
     const ambiguousBareBooks = new Set(["mark", "job", "acts", "numbers", "judges", "ruth"])
     normalized = normalized.replace(
-        new RegExp(`(?<![:\\d])\\b((?:[1-3]\\s+)?[\\p{L}]+)(\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d+)([.,\\s]+)(\\d+)(?:\\s*(?:[-–—]|${joinerAndRangeGroup})\\s*(\\d+))?\\b${proseUnitAhead}(?!:)`, "giu"),
-        (match, book, chapWord, chap, sep, vStart, vEnd, offset, fullStr) => {
+        new RegExp(`(?<![:\\d])\\b((?:[1-3]\\s+)?[\\p{L}]+)(\\s+(?:${CHAPTER_PATTERN}))?\\s+(\\d+)([.,\\s]+)(\\d+)(?:\\s*([-–—]|${joinerAndRangeGroup})\\s*(\\d+))?\\b${proseUnitAhead}(?!:)`, "giu"),
+        (match, book, chapWord, chap, sep, vStart, rangeSep, vEnd, offset, fullStr) => {
             const cleanBook = book.trim().replace(new RegExp(`\\s+(?:${CHAPTER_PATTERN})$`, "iu"), "")
             const afterMatch = fullStr.slice(offset + match.length)
             // Protect "1 John 4 1 Peter 3" so trailing "1" before a numbered book is never absorbed as verse 1
@@ -211,7 +229,9 @@ export function normalizeReferences(text: string, cacheData: BibleCacheData): st
             if (chapterData) {
                 const s = Number(vStart)
                 const e = vEnd ? Number(vEnd) : 0
-                if (e > s && e <= chapterData.verseCount && e <= s + 15) {
+                const sepIsJoiner = Boolean(rangeSep) && new RegExp(`^(?:${JOINER_PATTERN})$`, "i").test(rangeSep.trim())
+                const maxSpan = sepIsJoiner ? 3 : 15
+                if (e > s && e <= chapterData.verseCount && e <= s + maxSpan) {
                     return `${cleanBook} ${chap}:${s}-${e}`
                 }
                 if (s >= 1 && s <= chapterData.verseCount) {

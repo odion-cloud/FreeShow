@@ -64,6 +64,8 @@ const CONVERSATIONAL_FOCUS_CUE_RE =
     /\b(?:give\s+(?:me|us)|show\s+(?:me|us)|pull\s+up|bring\s+up|put\s+up|display|project|go\s+(?:down\s+|back\s+|up\s+)?to|jump\s+(?:down\s+|back\s+|up\s+)?to|turn\s+to|move\s+(?:on\s+|down\s+|back\s+|up\s+)?to|drop\s+(?:down\s+)?to|skip\s+to|check|read|see|look\s+at|what\s+does|let'?s\s+(?:read|see|look|go|move|check|jump|continue)|read\s+on|keep\s+reading|down\s+to|up\s+to|back\s+to)\b/iu
 const PROSE_ANALYTICAL_VERSE_VETO_RE = /\b(?:as\s+we\s+(?:saw|read)|earlier\s+in|Paul\s+(?:wrote|said|explains?)\s+in|Jesus\s+said\s+in|that\s+was\s+in|compared\s+(?:to|with)|speaking\s+of)\b/iu
 const SELF_CORRECTION_RE = /\b(?:oh\s+sorry|sorry|i\s+mean|i\s+meant|wait\s+no|no\s+wait)\b[,:\s]+(.+)$/iu
+const EXPLICIT_RESET_TO_V1_RE =
+    /\b(?:back\s+to|go\s+back|from\s+(?:the\s+)?(?:beginning|top|start|verse\s+1)|start(?:ing)?\s+(?:at|from)\s+(?:verse\s+1|the\s+beginning)|first\s+verse|top\s+of\s+(?:the\s+)?chapter|beginning\s+of\s+(?:the\s+)?chapter|read\s+from\s+(?:verse\s+)?1)\b/iu
 const CLOCK_TIME_VETO_RE = /\b(?:at\s+\d{1,2}:\d{2}|\d{1,2}:\d{2}\s*(?:am|pm|a\.m\.|p\.m\.|o'clock|hours?|hrs?))\b/iu
 const AMBIGUOUS_BOOK_TOKENS = new Set(["mark", "job", "acts", "ruth", "judge", "judges", "numbers", "proverbs", "song", "songs", "kings"])
 
@@ -557,6 +559,18 @@ export class FastScriptureEngine {
                 }
             }
 
+            // Same-chapter backward-to-:1 anti-regression guard:
+            // When already displaying Book C:V (V >= 2), block uncued chapter-only ("Isaiah 29" -> :1)
+            // AND block uncued teen-to-1 truncation (e.g. Isaiah 29:11 -> "Isaiah 29:1" while reading).
+            if (parsedCurrent && parsedDirect && parsedDirect.book.toLowerCase() === parsedCurrent.book.toLowerCase() && parsedDirect.chapter === parsedCurrent.chapter && parsedDirect.verse === 1) {
+                const hasResetCue = EXPLICIT_RESET_TO_V1_RE.test(clause) || EXPLICIT_RESET_TO_V1_RE.test(refNormalizedText)
+                const isChapterOnlyMention = !/:/.test(clause) && !new RegExp(`\\b(?:${VERSE_PATTERN})\\b`, "iu").test(clause)
+                const isTeenTruncation = parsedCurrent.verse >= 10 && parsedCurrent.verse <= 19
+                if (!hasResetCue && ((isChapterOnlyMention && parsedCurrent.verse >= 2) || isTeenTruncation)) {
+                    return null
+                }
+            }
+
             const hasExplicitJumpCue = /\b(?:go\s+(?:back\s+)?to|jump\s+to|turn\s+(?:back\s+)?to|open(?:\s+to)?|back\s+to)\b/iu.test(clause)
             const kind: FastIntentKind = directRef.confidence >= 85 ? "explicit_ref" : "goto_chapter"
             const isContextual = kind === "goto_chapter" && !/:/.test(directRef.content)
@@ -622,6 +636,9 @@ export class FastScriptureEngine {
 
                 const startVerse = Number(verseMatch[1])
                 const endVerse = verseMatch[2] ? Number(verseMatch[2]) : undefined
+                if (startVerse === 1 && parsedCurrent.verse >= 10 && parsedCurrent.verse <= 19 && !EXPLICIT_RESET_TO_V1_RE.test(strippedClause)) {
+                    continue
+                }
                 const chapterData = cacheData.referenceIndex.get(`${parsedCurrent.book.toLowerCase()} ${parsedCurrent.chapter}`)
                 if (chapterData && startVerse >= 1 && startVerse <= chapterData.verseCount) {
                     const ref =
@@ -810,6 +827,9 @@ export class FastScriptureEngine {
                 const chap = Number(cm[1])
                 const verse = cm[2] ? Number(cm[2]) : 1
                 const verseEnd = cm[3] ? Number(cm[3]) : undefined
+                if (!cm[2] && chap === parsedCurrent.chapter && parsedCurrent.verse >= 2 && !EXPLICIT_RESET_TO_V1_RE.test(strippedClause)) {
+                    continue
+                }
                 const chapterData = cacheData.referenceIndex.get(`${parsedCurrent.book.toLowerCase()} ${chap}`)
                 if (chapterData && verse >= 1 && verse <= chapterData.verseCount) {
                     const ref =
@@ -916,8 +936,14 @@ export class FastScriptureEngine {
 
             const numMatch = bareOrRange || prefixCued || suffixCued
             if (numMatch && !CLOCK_TIME_VETO_RE.test(strippedClause)) {
-                const startVerse = Number(numMatch[1])
+                let startVerse = Number(numMatch[1])
                 const endVerse = numMatch[2] ? Number(numMatch[2]) : undefined
+                if (startVerse === 1 && endVerse === 12 && /\band\b/iu.test(strippedClause)) {
+                    startVerse = 11
+                }
+                if (startVerse === 1 && parsedCurrent.verse >= 10 && parsedCurrent.verse <= 19 && !EXPLICIT_RESET_TO_V1_RE.test(strippedClause)) {
+                    return null
+                }
                 const chapterData = cacheData.referenceIndex.get(`${parsedCurrent.book.toLowerCase()} ${parsedCurrent.chapter}`)
                 if (chapterData && startVerse >= 1 && startVerse <= chapterData.verseCount && startVerse !== parsedCurrent.verse) {
                     const ref =
