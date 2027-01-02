@@ -226,15 +226,20 @@ export class Transcript {
 
         if (this.interimTimeout) clearTimeout(this.interimTimeout)
 
-        // Slow TF-IDF Content & LLM pipeline stays strictly off the hot partial path (runs on final or 650ms idle)
-        if (part.interim) {
-            this.interimTimeout = setTimeout(() => {
-                this.interimTimeout = null
-                this.processPendingChunk(true)
-            }, this.SLOW_CONTENT_IDLE_MS)
-        } else {
-            this.interimTimeout = null
-            this.processPendingChunk(false)
+        // Pause heavy 31k-verse JS TF-IDF / FTS5 content scans on interims so live audio capture stays zero-stutter;
+        // FastScriptureEngine (<1ms) already handles explicit citations & commands on every interim/final.
+        if (!part.interim && textPart) {
+            const now = Date.now()
+            if (now - this.lastSlowContentAt >= 1400) {
+                this.lastSlowContentAt = now
+                this.processPendingChunk(false)
+            } else {
+                this.interimTimeout = setTimeout(() => {
+                    this.interimTimeout = null
+                    this.lastSlowContentAt = Date.now()
+                    this.processPendingChunk(false)
+                }, 1400 - (now - this.lastSlowContentAt))
+            }
         }
     }
 
@@ -257,6 +262,7 @@ export class Transcript {
     private static readonly MAX_CHUNK_WORDS = 120
 
     private static interimTimeout: ReturnType<typeof setTimeout> | null = null
+    private static lastSlowContentAt = 0
     private static lastSentWords: string[] = []
     private static pushed: PushedWord[] = []
 

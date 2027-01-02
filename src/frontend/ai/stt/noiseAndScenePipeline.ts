@@ -34,11 +34,18 @@ export const PRAYER_OPENER_RE = /\b(let\s+us\s+pray|let's\s+pray|shall\s+we\s+pr
 export const PRAYER_CLOSER_RE = /\b(?:in\s+jesus(?:'|’s)?\s+(?:mighty\s+)?name(?:\s+we\s+(?:pray|have\s+prayed))?(?:\b(?=\s*[.,!]|$))|amen\s+and\s+amen\b|you\s+may\s+(?:be\s+)?seated\b|open\s+your\s+bibles\b|turn\s+(?:your\s+bibles\s+)?(?:back\s+)?to\b|welcome\s+to\b|psalm\s+\d+\b|chapter\s+\d+\b)/i
 const PRAYER_INVOCATION_RE = /\b(lord|father|jesus|holy\s+spirit|amen|thank\s+you|declare|decree|mercy|grace|blood\s+of\s+jesus|mighty\s+name|heal|anointing)\b/gi
 
+// Reusable FFT scratch buffers (zero per-frame Float32Array churn during live audio analysis)
+const FFT_N = 512
+const FFT_RE = new Float32Array(FFT_N)
+const FFT_IM = new Float32Array(FFT_N)
+
 // Fast Radix-2 FFT magnitude spectrum (real signal, power-of-two length N <= 1024)
 function computeMagnitudeSpectrum(samples: Float32Array): Float32Array {
-    const N = 512
-    const re = new Float32Array(N)
-    const im = new Float32Array(N)
+    const N = FFT_N
+    const re = FFT_RE
+    const im = FFT_IM
+    re.fill(0)
+    im.fill(0)
     const copyLen = Math.min(N, samples.length)
     for (let i = 0; i < copyLen; i++) {
         // Hann window prevents spectral leakage

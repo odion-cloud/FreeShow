@@ -24,6 +24,7 @@ export type SttModelVariant =
     | "openai-transcribe"
     | "peel-listen-1"
     | "tinyasr-en"
+    | "tinyasr-spark-en"
     | "sherpa-parakeet-v2-en"
     | "cohere-nano-q4"
     | "earshot-nano-q4"

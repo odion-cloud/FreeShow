@@ -171,7 +171,7 @@ export function getOrBuildVocabFuzzyIndex(cacheData: BibleCacheData): VocabFuzzy
             }
         }
 
-        const symDist = word.length >= 5 ? 2 : 1
+        const symDist = 1
         for (const del of buildSymSpellDeletes(word, symDist)) {
             pushBucket(symspellDeletes, del, wordId)
         }
@@ -210,7 +210,7 @@ function collectCandidateIds(query: string, qp: string, qs: string, index: Vocab
         addBucket(index.phoneticDeletes.get(qs))
     }
 
-    const symDist = query.length >= 5 ? 2 : 1
+    const symDist = 1
     for (const del of buildSymSpellDeletes(query, symDist)) {
         addBucket(index.symspellDeletes.get(del))
     }

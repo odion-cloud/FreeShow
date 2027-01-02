@@ -17,7 +17,7 @@ import { PastorVoiceLock } from "./voiceLock"
 export const audioLevelStore = writable<number>(0.0)
 
 const TSTT_VARIANTS = new Set<string>(["cohere-nano-q4"])
-const TINYASR_VARIANTS = new Set<string>(["tinyasr-en"])
+const TINYASR_VARIANTS = new Set<string>(["tinyasr-en", "tinyasr-spark-en"])
 const SHERPA_VARIANTS = new Set<string>(["peel-listen-1", "sherpa-parakeet-v2-en"])
 const EARSHOT_VARIANTS = new Set<string>(["earshot-nano-q4"])
 const CLOUD_VARIANTS = new Set<string>(["speechmatics-realtime", "assemblyai-v3", "elevenlabs-scribe-live", "deepgram-nova-3", "groq-whisper-turbo", "openai-transcribe"])
@@ -525,10 +525,11 @@ export class SpeechToText {
         }
 
         await this.stopEarshotSession()
-        if (this.earshotSpeech) {
+        if (this.earshotSpeech || this.earshotModels) {
             try {
-                await this.earshotModels?.host?.unloadSpeech?.()
+                await this.earshotModels?.close?.()
             } catch {}
+            this.earshotModels = null
             this.earshotSpeech = null
             this.earshotLoadedVariant = ""
         }
@@ -808,9 +809,10 @@ export class SpeechToText {
             this.silentGainNode = silentGain
 
             const activeVariant = resolveSttVariant()
-            const hasNativeWorkerVad = TINYASR_VARIANTS.has(activeVariant)
+            // Every local engine (TinyASR, Spark, Peel, Parakeet, Cohere) already runs its own native Rust/worker VAD/segmenter.
+            // Skip loading ONNX Runtime Web WASM (MicVAD) inside Electron Renderer for local engines to save 250–600 MB RAM & CPU!
+            const hasNativeWorkerVad = !CLOUD_VARIANTS.has(activeVariant)
 
-            // Skip renderer Silero ONNX WASM worklet when TinyASR is active (TinyASR runs its own native Rust Silero VAD + EOU head, saving ~80 MB RAM & main-thread CPU)
             if (!hasNativeWorkerVad) {
                 try {
                     const vadBase = new URL("./assets/stt-runtime/vad/", window.location.href).href
@@ -994,18 +996,22 @@ export class SpeechToText {
     private static evaluateAcousticScene(f32: Float32Array): boolean {
         const curAi = get(ai)
         const worshipOn = curAi.stt?.worshipGate !== false && curAi.stt?.worshipMode !== "off"
+        const crowdOn = curAi.stt?.crowdReactionFilter !== false
+        const prayerOn = curAi.stt?.prayerModeDetection !== false
+        if (!worshipOn && !crowdOn && !prayerOn) return false
+
         const useYamnet = curAi.stt?.worshipMode !== "dsp" && curAi.stt?.worshipMode !== "off"
-        this.sceneHost.pushSamples(f32, useYamnet)
-        // Throttle FFT + pitch autocorrelation to ~4 Hz (every 240ms) so Electron renderer UI & Present Display never stall
+        if (useYamnet) this.sceneHost.pushSamples(f32, true)
+        // Throttle FFT + pitch autocorrelation to ~2.5 Hz (every 400ms) so Electron renderer UI & audio capture stay zero-stutter
         const nowPerf = performance.now()
-        if (nowPerf - this.lastSceneEvalAt < 240) {
+        if (nowPerf - this.lastSceneEvalAt < 400) {
             return worshipOn && this.lastSceneWorshipLocked
         }
         this.lastSceneEvalAt = nowPerf
         const sceneEval = this.sceneHost.evaluate(f32, {
             worshipEnabled: worshipOn,
-            crowdFilterEnabled: curAi.stt?.crowdReactionFilter !== false,
-            prayerDetectionEnabled: curAi.stt?.prayerModeDetection !== false
+            crowdFilterEnabled: crowdOn,
+            prayerDetectionEnabled: prayerOn
         })
 
         const prevScene = get(aiScene)
@@ -1042,7 +1048,7 @@ export class SpeechToText {
         const value = level < 0.015 ? 0 : level
         const now = performance.now()
         if (value === 0 && this.lastUiAudioLevel === 0) return
-        if (now - this.lastUiLevelEmitAt < 65 && Math.abs(value - this.lastUiAudioLevel) < 0.08) return
+        if (now - this.lastUiLevelEmitAt < 100 && Math.abs(value - this.lastUiAudioLevel) < 0.1) return
         this.lastUiLevelEmitAt = now
         this.lastUiAudioLevel = value
         audioLevelStore.set(value)

@@ -13,7 +13,35 @@ import { installStreamLinks } from "./streamLink"
 // wait to log messages until after intial load is done
 let appLoaded = false
 const LOG_MESSAGES: boolean = process.env.NODE_ENV !== "production"
-const filteredChannelsData: string[] = ["PLAYING_VIDEO_STATE", "VISUALIZER_DATA", "STREAM", "BUFFER", "REQUEST_STREAM", "MAIN_TIME", "MAIN_SLIDE_VIDEO", "GET_THUMBNAIL", "ACTIVE_TIMERS", "RECEIVE_STREAM", "CHECK_RAM_USAGE", "TIMECODE_VALUE", "TIMECODE_AUDIO_DATA", "SPOTIFY_GET_STATE", "AI_AUDIO_DATA", "AI_TRANSCRIPT", "STREAM_TICK", "STREAM_LAYER"]
+const filteredChannelsData: string[] = [
+    "PLAYING_VIDEO_STATE",
+    "VISUALIZER_DATA",
+    "STREAM",
+    "BUFFER",
+    "REQUEST_STREAM",
+    "MAIN_TIME",
+    "MAIN_SLIDE_VIDEO",
+    "GET_THUMBNAIL",
+    "ACTIVE_TIMERS",
+    "RECEIVE_STREAM",
+    "CHECK_RAM_USAGE",
+    "TIMECODE_VALUE",
+    "TIMECODE_AUDIO_DATA",
+    "SPOTIFY_GET_STATE",
+    "AI_AUDIO_DATA",
+    "AI_TRANSCRIPT",
+    "AI_STATUS",
+    "AI_BIBLE_INDEX",
+    "AI_BIBLE_SEARCH",
+    "AI_APPEND_TRANSCRIPT",
+    "AI_LISTEN_FLUSH",
+    "AI_SCENE_UPDATE",
+    "AI_SCRIPTURE",
+    "AI_GET_STATUS",
+    "AI_MODULE_STATUS",
+    "STREAM_TICK",
+    "STREAM_LAYER"
+]
 const filteredChannels: ValidChannels[] = ["AUDIO"]
 
 const storedReceivers: {

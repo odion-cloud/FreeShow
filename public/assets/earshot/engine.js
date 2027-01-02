@@ -5,7 +5,12 @@ import { connect, own } from "./rpc.js";
 const abs = (url) => new URL(url, location.href).href; // the worker resolves URLs against its own script
 async function pageHost() {
     const { ModelHost } = await import("./host.js"); // loads ONNX Runtime on the page
-    return { host: new ModelHost(), where: "page" };
+    const host = new ModelHost();
+    return {
+        host,
+        where: "page",
+        close: () => host.unloadSpeech?.().catch(() => {})
+    };
 }
 /** Start the models' host: a worker if it can use the GPU as well as the page can (or `want` says so). */
 export async function openModels(want = null) {
@@ -23,7 +28,15 @@ export async function openModels(want = null) {
         ]);
         if (here && !there && want !== "worker")
             throw new Error("no WebGPU in workers here");
-        return { host, where: "worker" };
+        const w = worker;
+        return {
+            host,
+            where: "worker",
+            close: async () => {
+                try { await host.unloadSpeech?.(); } catch {}
+                try { w.terminate(); } catch {}
+            }
+        };
     }
     catch (e) {
         console.info("models run on the page:", e.message);

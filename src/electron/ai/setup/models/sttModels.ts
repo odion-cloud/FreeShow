@@ -4,6 +4,7 @@ import crypto from "crypto"
 import fs from "fs"
 import path from "path"
 import { promisify } from "util"
+import zlib from "zlib"
 import { ToMain } from "../../../../types/IPC/ToMain"
 import { sendToMain } from "../../../IPC/main"
 import { DownloadManager } from "../DownloadManager"
@@ -243,6 +244,27 @@ export class SttModelSetupManager {
                     }
                     digests[job.file] = digest
                     completedBytes = base + actualSize
+                }
+
+                if (def.runtime === "tinyasr") {
+                    // Auto-decompress gzipped .tzf.gz / .tzf.bin / .onnx.gz for native Rust tinyasr::Models::load_file()
+                    for (const job of def.files) {
+                        const srcPath = path.join(outputFolder, job.file)
+                        if (!fs.existsSync(srcPath)) continue
+                        const outName = job.file.endsWith(".tzf.bin")
+                            ? job.file.replace(/\.tzf\.bin$/i, ".tzf")
+                            : job.file.endsWith(".gz")
+                              ? job.file.slice(0, -3)
+                              : ""
+                        if (!outName) continue
+                        const dstPath = path.join(outputFolder, outName)
+                        const buf = fs.readFileSync(srcPath)
+                        if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+                            fs.writeFileSync(dstPath, zlib.gunzipSync(buf))
+                        } else if (!fs.existsSync(dstPath)) {
+                            fs.copyFileSync(srcPath, dstPath)
+                        }
+                    }
                 }
 
                 await this.writeStamp(outputFolder, def, digests)
@@ -770,16 +792,18 @@ export class SttModelSetupManager {
         }
 
         if (def.runtime === "tinyasr") {
-            const hasModel =
-                (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf.gz")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf.gz")).size > 1_000_000) ||
-                (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf")).size > 1_000_000)
+            const isSpark = def.id === "tinyasr-spark-en"
+            const hasModel = isSpark
+                ? (fs.existsSync(path.join(modelDir, "spark-en.tzf")) && fs.statSync(path.join(modelDir, "spark-en.tzf")).size > 1_000_000) ||
+                  (fs.existsSync(path.join(modelDir, "spark-en.tzf.bin")) && fs.statSync(path.join(modelDir, "spark-en.tzf.bin")).size > 1_000_000)
+                : (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf.gz")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf.gz")).size > 1_000_000) ||
+                  (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf")).size > 1_000_000)
+            const sharedVad = path.join(path.dirname(modelDir), "tinyasr-en", "silero_vad.onnx")
             const hasVad =
                 (fs.existsSync(path.join(modelDir, "silero_vad.onnx.gz")) && fs.statSync(path.join(modelDir, "silero_vad.onnx.gz")).size > 100_000) ||
-                (fs.existsSync(path.join(modelDir, "silero_vad.onnx")) && fs.statSync(path.join(modelDir, "silero_vad.onnx")).size > 100_000)
-            const hasWasm = ["tinyasr-mt-relaxed.wasm", "tinyasr-mt.wasm", "tinyasr-relaxed.wasm", "tinyasr.wasm"].some(
-                (f) => fs.existsSync(path.join(modelDir, f)) && fs.statSync(path.join(modelDir, f)).size > 100_000
-            )
-            return hasModel && hasVad && hasWasm ? "ok" : "missing"
+                (fs.existsSync(path.join(modelDir, "silero_vad.onnx")) && fs.statSync(path.join(modelDir, "silero_vad.onnx")).size > 100_000) ||
+                (fs.existsSync(sharedVad) && fs.statSync(sharedVad).size > 100_000)
+            return hasModel && hasVad ? "ok" : "missing"
         }
 
         if (def.runtime === "addon") {

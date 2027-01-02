@@ -185,6 +185,7 @@ describe("sherpa hotwords & model registry", () => {
     it("registers the curated < 1 GB model list excluding removed Miskal and Kirinki", () => {
         expect(STT_MODEL_REGISTRY["peel-listen-1"]?.runtime).toBe("sherpa")
         expect(STT_MODEL_REGISTRY["tinyasr-en"]?.runtime).toBe("tinyasr")
+        expect(STT_MODEL_REGISTRY["tinyasr-spark-en"]?.runtime).toBe("tinyasr")
         expect(STT_MODEL_REGISTRY["miskal-en"]).toBeUndefined()
         expect(STT_MODEL_REGISTRY["kirinki-110m"]).toBeUndefined()
         expect(STT_MODEL_REGISTRY["sherpa-parakeet-v2-en"]?.runtime).toBe("sherpa")

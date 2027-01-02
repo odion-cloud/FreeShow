@@ -378,7 +378,7 @@ export class BibleCacheManager {
             refRegex,
             totalVerses
         }
-        getOrBuildVocabFuzzyIndex(cacheData)
+        // Build VocabFuzzyIndex lazily on first fuzzy quote lookup (avoids hundreds of MB of eager startup heap bloat)
         return cacheData
     }
 }

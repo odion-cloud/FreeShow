@@ -21,21 +21,8 @@ if (globalThis.GPUDevice) {
         return destroy.call(this);
     };
 }
+// Avoid retaining strong references to WebAssembly.Memory instances so WASM heaps can be GC'd when sessions unload.
 const wasmMemories = [];
-// both are overloaded; the wrapper only passes the arguments through and looks at the result
-const wasm = WebAssembly;
-for (const k of ["instantiate", "instantiateStreaming"]) {
-    const orig = wasm[k];
-    if (!orig)
-        continue;
-    wasm[k] = async function (...args) {
-        const r = await orig.apply(this, args);
-        for (const v of Object.values((r.instance || r).exports || {}))
-            if (v instanceof WebAssembly.Memory)
-                wasmMemories.push(v);
-        return r;
-    };
-}
 // The model's own busy time: intervals spent inside transcribeChunkNow (not counting waits for the model lock).
 const runs = [];
 /** Count obj[method]'s time as model busy time too (e.g. the voice model's run). */

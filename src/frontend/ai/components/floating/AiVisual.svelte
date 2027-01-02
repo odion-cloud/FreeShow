@@ -6,11 +6,17 @@
 
     let displayedAudioLevel = 0
     let animationFrameId: number
+    let lastDrawAt = 0
 
     // Adjust smoothing factor (0.05 = super smooth/slow, 0.3 = fast/snappy)
-    const SMOOTHING_FACTOR = 0.15
+    const SMOOTHING_FACTOR = 0.22
 
-    function updateLevel() {
+    function updateLevel(now = performance.now()) {
+        if (now - lastDrawAt < 66) {
+            animationFrameId = requestAnimationFrame(updateLevel)
+            return
+        }
+        lastDrawAt = now
         const target = $audioLevelStore
         // Exponential moving average for smooth transitions
         displayedAudioLevel += (target - displayedAudioLevel) * SMOOTHING_FACTOR

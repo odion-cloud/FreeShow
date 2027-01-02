@@ -133,6 +133,9 @@ export class Transcriber {
             executionProviders: [dev],
             logSeverityLevel: 3,
             graphOptimizationLevel: "all",
+            // Prevent ORT WebGPU/WASM from hoarding unbounded per-shape intermediate buffer arenas across live audio chunks
+            enableMemPattern: false,
+            enableCpuMemArena: false,
             ...(dev === "webgpu" && outs.length ? { preferredOutputLocation: Object.fromEntries(outs.map((o) => [o, "gpu-buffer"])) } : {}),
         });
         // keep cross K/V on the GPU only if the decoder runs there too

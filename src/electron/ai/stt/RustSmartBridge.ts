@@ -201,9 +201,9 @@ export class RustSmartBridge implements TranscriptionDriver {
 
     private flushAudioHttp() {
         if (this.stopped || !this.pendingBytes || this.inFlightAudio) return
-        // Shed stale buffer if Rust HTTP stalls temporarily so audio stays live
-        if (this.pendingBytes > 16_000 * 2 * 2) {
-            this.pendingChunks = this.pendingChunks.slice(-4)
+        // Only shed if backlog exceeds >4s, preserving the newest ~1.5s (24 chunks) so sentences stay intact (never 1-word bursts!)
+        if (this.pendingBytes > 16_000 * 2 * 4) {
+            this.pendingChunks = this.pendingChunks.slice(-24)
             this.pendingBytes = this.pendingChunks.reduce((a, b) => a + b.length, 0)
         }
         const payload = this.pendingChunks.length === 1 ? this.pendingChunks[0] : Buffer.concat(this.pendingChunks, this.pendingBytes)

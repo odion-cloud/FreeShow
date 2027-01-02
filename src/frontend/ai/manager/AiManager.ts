@@ -389,9 +389,14 @@ export class AiManager {
         if (this.isPreloadStarted) return
         this.isPreloadStarted = true
 
-        // load scriptures
-        const localScriptureIds = this.getLocalScriptureIds()
-        BibleCacheManager.preloadAllInBackground(localScriptureIds)
+        // Only preload the single active Bible (not every installed Bible — prevents 500+ MB renderer RAM bloat!)
+        const active = this.resolveActiveBible()
+        if (active && !active.isApi) {
+            BibleCacheManager.preloadAllInBackground([active.activeBibleId])
+        } else {
+            const firstLocal = this.getLocalScriptureIds()[0]
+            if (firstLocal) BibleCacheManager.preloadAllInBackground([firstLocal])
+        }
     }
 
     private static getLocalScriptureIds() {

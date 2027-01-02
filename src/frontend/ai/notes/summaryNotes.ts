@@ -308,10 +308,17 @@ export function scheduleLiveSummaryNotes(transcriptText: string, instructions?: 
     }
 
     if (liveTimer) return
-    // Scale debounce slightly with sermon length so Tiptap setContent never thrashes the main thread during long preaching
-    const minGapMs = lastLocalNoteWords > 600 ? 3200 : lastLocalNoteWords > 200 ? 2200 : 1200
+    // Pause frequent note DOM rebuilds while live STT is actively streaming (refresh every 6–8s instead of 1.2s)
+    const isLiveListening = get(aiSttStatus)?.state === "listening"
+    const minGapMs = isLiveListening
+        ? lastLocalNoteWords > 400
+            ? 8000
+            : 6000
+        : lastLocalNoteWords > 600
+          ? 3200
+          : 1200
     const elapsed = Date.now() - lastLocalNoteAt
-    const delay = lastLocalNoteWords === 0 ? 400 : Math.max(400, minGapMs - elapsed)
+    const delay = lastLocalNoteWords === 0 ? 800 : Math.max(800, minGapMs - elapsed)
     liveTimer = setTimeout(applyLocalUpdate, delay)
 }
 

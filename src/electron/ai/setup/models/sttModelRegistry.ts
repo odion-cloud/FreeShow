@@ -56,12 +56,25 @@ export const STT_MODEL_REGISTRY: Record<string, SttModelDefinition> = {
         totalBytes: 38_000_000,
         revision: "tinyasr-en-ru-uk-v1",
         files: [
-            { file: "tinyasr-mt-relaxed.wasm", url: "https://raw.githubusercontent.com/dkaraush/tinyasr/main/web/tinyasr-mt-relaxed.wasm", sha256: "" },
-            { file: "tinyasr-mt.wasm", url: "https://raw.githubusercontent.com/dkaraush/tinyasr/main/web/tinyasr-mt.wasm", sha256: "" },
-            { file: "tinyasr-relaxed.wasm", url: "https://raw.githubusercontent.com/dkaraush/tinyasr/main/web/tinyasr-relaxed.wasm", sha256: "" },
-            { file: "tinyasr.wasm", url: "https://raw.githubusercontent.com/dkaraush/tinyasr/main/web/tinyasr.wasm", sha256: "" },
             { file: "silero_vad.onnx.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz", sha256: "" },
             { file: "en-ru-uk.tzf.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz", sha256: "" }
+        ]
+    },
+    "tinyasr-spark-en": {
+        id: "tinyasr-spark-en",
+        name: "Spark 2.5 MB EN (TinyASR Ultra-Fast ~40 MB RAM)",
+        description: "2.5 MB Apache-2.0 Zipformer English model running natively in Rust TinyASR (<45 MB RAM, instant start).",
+        runtime: "tinyasr",
+        totalBytes: 4_300_000,
+        revision: "spark-en-v1",
+        files: [
+            {
+                file: "spark-en.tzf.bin",
+                url: "https://raw.githubusercontent.com/hksharma2004/tinyasr-web/main/packages/tinyasr-web/vendor/spark-en.tzf.bin",
+                sha256: "2dea33aece4505bfd7443c551d258b06a3ecc25acc2638e1fb4c9b57b7de44b0",
+                size: 2_543_614
+            },
+            { file: "silero_vad.onnx.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz", sha256: "" }
         ]
     },
     "sherpa-parakeet-v2-en": {
