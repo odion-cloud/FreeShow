@@ -1,8 +1,8 @@
 <script lang="ts">
     import { onMount } from "svelte"
     import type { MediaStyle } from "../../../../types/Main"
-    import { activeEdit, activePopup, activeShow, alertMessage, editMode, focusMode, media, outputs, overlays, playerVideos, resized, showsCache, slideNotesActive, special, styles } from "../../../stores"
-    import { transposeText } from "../../../utils/chordTranspose"
+    import { activeEdit, activePopup, activeShow, alertMessage, editMode, focusMode, media, outputs, overlays, playerVideos, resized, showsCache, slideNotesActive, special, styles, theme, themes } from "../../../stores"
+    import { transposeShow } from "../../../utils/chordTranspose"
     import { DEFAULT_WIDTH } from "../../../utils/common"
     import { translateText } from "../../../utils/language"
     import { getAccess } from "../../../utils/profile"
@@ -10,6 +10,7 @@
     import MediaLoader from "../../drawer/media/MediaLoader.svelte"
     import Icon from "../../helpers/Icon.svelte"
     import T from "../../helpers/T.svelte"
+    import { colorsAreClose } from "../../helpers/color"
     import { history } from "../../helpers/history"
     import { getExtension, getMedia, getMediaFileFromClipboard, getMediaLayerType, getMediaStyle, getMediaType, getThumbnailPath, mediaSize } from "../../helpers/media"
     import { getFirstActiveOutput, getResolution, getSlideFilter } from "../../helpers/output"
@@ -19,7 +20,6 @@
     import FloatingInputs from "../../input/FloatingInputs.svelte"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
     import MaterialZoom from "../../inputs/MaterialZoom.svelte"
-    import { formatText } from "../../show/formatTextEditor"
     import { getPlainEditorText } from "../../show/getTextEditor"
     import Notes from "../../show/tools/Notes.svelte"
     import Textbox from "../../slide/Textbox.svelte"
@@ -225,12 +225,10 @@
 
     // transpose chords - same as TextEditor
     function transposeUp() {
-        const text = getPlainEditorText("", false)
-        formatText(transposeText(text, 1), currentShowId)
+        transposeShow(currentShowId, 1, getPlainEditorText("", false))
     }
     function transposeDown() {
-        const text = getPlainEditorText("", false)
-        formatText(transposeText(text, -1), currentShowId)
+        transposeShow(currentShowId, -1, getPlainEditorText("", false))
     }
 
     $: slideFilter = getSlideFilter(layoutSlide)
@@ -276,6 +274,11 @@
     // || styleTemplate.settings?.backgroundColor
 
     $: checkered = (transparentOutput || $special.transparentSlides) && !background
+
+    // show border around slide if slide and UI background colors are similar
+    $: slideBackground = (transparentOutput || $special.transparentSlides) && !background ? "transparent" : background ? "black" : Slide?.settings?.color || currentStyle.background || "black"
+    $: uiBackground = $themes[$theme]?.colors?.["primary-darker"] || ""
+    $: similarBackgroundColors = colorsAreClose(uiBackground, slideBackground)
 
     // NOTES
 
@@ -337,7 +340,7 @@
     <div class="parent" class:noOverflow={zoom >= 1} bind:this={scrollElem} bind:offsetWidth={width} bind:offsetHeight={height}>
         {#if Slide}
             <DropArea id="edit" file>
-                <Zoomed background={(transparentOutput || $special.transparentSlides) && !background ? "transparent" : background ? "black" : Slide?.settings?.color || currentStyle.background || "black"} {checkered} border={checkered} {resolution} style={widthOrHeight} bind:ratio {hideOverflow} center>
+                <Zoomed background={slideBackground} {checkered} border={checkered || similarBackgroundColors} {resolution} style={widthOrHeight} bind:ratio {hideOverflow} center>
                     <!-- background -->
                     {#if !altKeyPressed && background}
                         <div class="background" style="zoom: {1 / ratio};opacity: 0.5;{slideFilter};height: 100%;width: 100%;">

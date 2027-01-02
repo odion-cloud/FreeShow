@@ -4,7 +4,7 @@
     // import VirtualList from "./VirtualList2.svelte"
     import type { ShowList } from "../../../../types/Show"
     import { ShowObj } from "../../../classes/Show"
-    import { activeEdit, activeFocus, activePopup, activeProfile, activeProject, activeShow, activeTagFilter, categories, drawer, focusedArea, focusMode, labelsDisabled, shows, sorted, sortedShowsList } from "../../../stores"
+    import { activeEdit, activeFocus, activePopup, activeProfile, activeProject, activeShow, activeTagFilter, categories, dictionary, drawer, focusedArea, focusMode, labelsDisabled, loadedState, shows, sorted, sortedShowsList } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import { getAccess } from "../../../utils/profile"
     import { formatSearch, showSearch } from "../../../utils/search"
@@ -17,6 +17,7 @@
     import FloatingInputs from "../../input/FloatingInputs.svelte"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
     import ShowButton from "../../inputs/ShowButton.svelte"
+    import Loader from "../../main/Loader.svelte"
     import Autoscroll from "../../system/Autoscroll.svelte"
     import Center from "../../system/Center.svelte"
     import SelectElem from "../../system/SelectElem.svelte"
@@ -177,7 +178,7 @@
     $: sortType = $sorted.shows?.type || "name"
     $: modifiedType = ["modified", "created", "used"].includes(sortType.replace("_old", "")) ? sortType.replace("_old", "") : "modified"
     // All sortable columns share the same metadata so the UI + store stay in sync
-    $: sortHeaders = [{ id: "name", style: "flex: 1;", label: translateText("show.name"), asc: "name", desc: "name_des", default: "asc" }, ...(showWithNumber ? [{ id: "number", style: "min-width: var(--number-width);", label: translateText("meta.number"), asc: "number", desc: "number_des", default: "asc" }] : []), { id: "modified", style: "min-width: var(--modified-width);", label: translateText(`info.${modifiedType}`), asc: `${modifiedType}_old`, desc: modifiedType, default: "desc" }]
+    $: sortHeaders = [{ id: "name", style: "flex: 1;", label: translateText("show.name", $dictionary), asc: "name", desc: "name_des", default: "asc" }, ...(showWithNumber ? [{ id: "number", style: "min-width: var(--number-width);", label: translateText("meta.number", $dictionary), asc: "number", desc: "number_des", default: "asc" }] : []), { id: "modified", style: "min-width: var(--modified-width);", label: translateText(`info.${modifiedType}`, $dictionary), asc: `${modifiedType}_old`, desc: modifiedType, default: "desc" }]
 
     function toggleSort(columnId: string) {
         const definition = sortHeaders.find((header) => header.id === columnId)
@@ -277,6 +278,10 @@
                     </SelectElem>
                 </VirtualList>
             {/key}
+        {:else if !$loadedState.includes("shows")}
+            <Center>
+                <Loader />
+            </Center>
         {:else if isSearching}
             <Center size={1.2} faded><T id="empty.search" /></Center>
         {:else}

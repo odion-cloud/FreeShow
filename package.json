@@ -137,6 +137,7 @@
         "youtube-player": "^5.6.0"
     },
     "dependencies": {
+        "@churchapps/content-providers": "^0.18.4",
         "@discordjs/opus": "^0.10.0",
         "@googleapis/drive": "^8.16.0",
         "@julusian/jpeg-turbo": "^2.3.0",
@@ -151,7 +152,7 @@
         "express": "^4.21.2",
         "fast-xml-parser": "^5.10.1",
         "grandiose": "github:ChurchApps/grandiose#fb1d7d0",
-        "json-bible": "^1.2.0",
+        "json-bible": "^1.2.1",
         "jzz": "^1.9.5",
         "libltc-wrapper": "github:bitfocus/libltc-wrapper#9637e39",
         "macadam": "github:vassbo/macadam#98a0ebc",

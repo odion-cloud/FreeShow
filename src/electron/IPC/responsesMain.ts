@@ -1,4 +1,3 @@
-import * as Sentry from "@sentry/electron/main"
 import type { BrowserWindow, DesktopCapturerSource } from "electron"
 import { app, desktopCapturer, screen, shell, systemPreferences } from "electron"
 import fs from "fs"
@@ -403,8 +402,10 @@ export function loadScripture(msg: { id: string; name: string }) {
     let bible = loadFile(filePath, msg.id)
 
     // pre v0.5.6
-    if (bible.error) filePath = path.join(app.getPath("documents"), "Bibles", msg.name + ".fsb")
-    bible = loadFile(filePath, msg.id)
+    if (bible.error) {
+        filePath = path.join(app.getPath("documents"), "Bibles", msg.name + ".fsb")
+        bible = loadFile(filePath, msg.id)
+    }
 
     // convert "value" keys to correct "text" key, pre v1.3.0
     if (bible.content?.[1]?.books?.[0]?.chapters?.[0]?.verses?.[0]?.value) {
@@ -637,6 +638,7 @@ export function autoErrorReport() {
 
     console.info("Starting Sentry error reporting...")
 
+    const Sentry = require("@sentry/electron/main") as typeof import("@sentry/electron/main")
     Sentry.init({
         dsn: "https://5d1069c3cb6faaa6e7ad0d9dc0145361@o4510419080445952.ingest.us.sentry.io/4510419082346496",
         beforeSend(event: any) {

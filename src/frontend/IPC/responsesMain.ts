@@ -19,7 +19,7 @@ import { history } from "../components/helpers/history"
 import { captureCanvas, getExtension, getFileName, removeExtension, setMediaTracks } from "../components/helpers/media"
 import { getActiveOutputs } from "../components/helpers/output"
 import { loadShows, saveTextCache } from "../components/helpers/setShow"
-import { checkName, getGlobalGroup, getLabelId } from "../components/helpers/show"
+import { formatToFileName, getGlobalGroup, getLabelId } from "../components/helpers/show"
 import { joinTimeBig } from "../components/helpers/time"
 import { defaultThemes } from "../components/settings/tabs/defaultThemes"
 import { processTimecodeFrame, updateTimelineStatus, updateTimelineTime } from "../components/timeline/timecode"
@@ -29,6 +29,7 @@ import { convertChordPro } from "../converters/chordpro"
 import { convertCSV } from "../converters/csv"
 import { convertEasyslides } from "../converters/easyslides"
 import { convertEasyWorship } from "../converters/easyworship"
+import { convertHolyrics } from "../converters/holyrics"
 import { createImageShow } from "../converters/imageShow"
 import { createCategory, importAction, importOverlay, importShow, importSpecific, importStage, importTemplate, setTempShows } from "../converters/importHelpers"
 import { convertLessonsPresentation } from "../converters/lessonsChurch"
@@ -67,12 +68,14 @@ import {
     folders,
     icecastStatus,
     lessonsLoaded,
+    loadedState,
     media,
     mediaDownloads,
     outputs,
     overlays,
     pdfImports,
     popupData,
+    saved,
     presentationData,
     projects,
     projectTemplates,
@@ -96,18 +99,20 @@ import {
     variables,
     windowState
 } from "../stores"
+import type { PCOFolderTreeNode } from "../../electron/contentProviders/planningCenter/request"
 import { setupCloudSync } from "../utils/cloudSync"
 import { newToast } from "../utils/common"
 import { translateText } from "../utils/language"
 import { startPcoPlanChangeWatcher } from "../utils/pcoPlanSync"
 import { confirmCustom } from "../utils/popup"
-import { getProviderItemLink, hashProviderProjectItem, hashProviderShow, mergeProviderProjectItems, setProviderItemLink, syncProviderItemLinks } from "../utils/providerItemLinks"
+import { getEmptyShowId, getFreeEmptyShowId, getProviderItemLink, hashProviderProjectItem, hashProviderShow, isEmptyShowId, mergeProviderProjectItems, setProviderItemLink, syncProviderItemLinks } from "../utils/providerItemLinks"
 import { initializeClosing, saveComplete } from "../utils/save"
 import { invalidateSearchIndex } from "../utils/searchFast"
+import { contentProviderSync } from "../utils/startup"
 import { updateSettings, updateSyncedSettings, updateThemeValues } from "../utils/updateSettings"
 import type { MainReturnPayloads } from "./../../types/IPC/Main"
 import { Main } from "./../../types/IPC/Main"
-import { sendMain } from "./main"
+import { requestMain, sendMain } from "./main"
 
 type MainHandler<ID extends Main | ToMain> = (data: ID extends keyof ToMainSendPayloads ? ToMainSendPayloads[ID] : ID extends keyof MainReturnPayloads ? Awaited<MainReturnPayloads[ID]> : undefined) => void
 export type MainResponses = {
@@ -129,6 +134,7 @@ export const mainResponses: MainResponses = {
         }
 
         shows.set(a)
+        if (!get(loadedState).includes("shows")) loadedState.set([...get(loadedState), "shows"])
     },
     [Main.STAGE]: (a) => stageShows.set(a),
     [Main.PROJECTS]: (a) => {
@@ -370,6 +376,23 @@ export const mainResponses: MainResponses = {
             return c
         })
 
+        if (data.providerId === "planningcenter" && get(contentProviderData).planningcenter?.chooseFolders) {
+            const countPcoFolders = (nodes: PCOFolderTreeNode[]): number => nodes.reduce((count, node) => (node.type === "folder" ? count + 1 + countPcoFolders(node.children || []) : count), 0)
+            requestMain(Main.PROVIDER_FETCH_FOLDERS, { providerId: "planningcenter" }).then((tree) => {
+                if (!get(contentProviderData).planningcenter?.chooseFolders) return
+
+                if (!tree?.length || countPcoFolders(tree) > 1) {
+                    popupData.set(tree?.length ? { folderTree: tree } : {})
+                    activePopup.set("sync_folders")
+                    return
+                }
+
+                contentProviderData.update((a) => ({ ...a, planningcenter: { ...a.planningcenter, chooseFolders: false } }))
+                saved.set(false)
+                contentProviderSync()
+            })
+        }
+
         if (data.isFirstConnection) {
             newToast("main.finished")
 
@@ -421,6 +444,7 @@ export const mainResponses: MainResponses = {
         // CREATE SHOWS
         const normalizeShowName = (name?: string) => (name || "").trim().replace(/\s+/g, " ").toLowerCase()
         const tempShows: { id: string; show: Show }[] = []
+        const hasSlides = (showId: string) => !!Object.keys(get(showsCache)[showId]?.slides || {}).length
         for (const show of data.shows) {
             const id = show.id
 
@@ -453,12 +477,21 @@ export const mainResponses: MainResponses = {
             const onlineHash = hashProviderShow(show)
             const providerName = data.providerId === "planningcenter" ? "Planning Center" : data.providerId === "churchApps" ? "ChurchApps" : data.providerId === "onstage" ? "OnStage" : "the cloud"
 
+            const isEmptyItem = isEmptyContent && !isScriptureShow && !!show.category?.endsWith("_generic")
+            const emptyShowId = isEmptyItem ? getEmptyShowId(data.providerId, normalizeShowName(formatToFileName(show.name))) : ""
+
             // first find any shows linked to the id
             const link = getProviderItemLink(data.providerId, id)
             const linkedShow = allShows.find(({ id: showId }) => showId === (link?.showId || id))
             // if provider item name is a scripture reference, and the name has changed, we should always use the provider version
             const changedName = link?.mode !== "manual" && isScriptureShow && linkedShow?.name !== show.name
-            if (linkedShow && !changedName) {
+            // if the item has been renamed or got content, it should no longer use the empty show of the old name
+            let leftEmptyShow = false
+            if (linkedShow && link?.mode !== "manual" && linkedShow.id.startsWith(getEmptyShowId(data.providerId)) && (!emptyShowId || !isEmptyShowId(linkedShow.id, emptyShowId))) {
+                await loadShows([linkedShow.id])
+                leftEmptyShow = !hasSlides(linkedShow.id)
+            }
+            if (linkedShow && !changedName && !leftEmptyShow) {
                 replaceIds[id] = linkedShow.id
 
                 // if linked manually, always keep the chosen show
@@ -470,11 +503,9 @@ export const mainResponses: MainResponses = {
                 // no need to use local show if it doesn't have any slide content
                 // so if the name in provider changes, it will update (mostly for updating scripture references)
                 await loadShows([linkedShow.id])
-                const showData = get(showsCache)[linkedShow.id]
-                const hasSlides = Object.keys(showData?.slides || {}).length > 0
 
                 // global song origin setting has priority, then the stored link mode, otherwise ask (and remember)
-                const mode = !hasSlides ? "online" : songOrigin || link?.mode
+                const mode = !hasSlides(linkedShow.id) ? "online" : songOrigin || link?.mode
                 const useLocal = mode ? mode === "local" : await confirmCustom(`This show already exists: ${linkedShow.name}.<br><br>Would you like to use the local version instead of the one from ${providerName}?`)
                 setProviderItemLink(data.providerId, id, linkedShow.id, mode || (useLocal ? "local" : "online"), onlineHash)
                 if (useLocal) continue
@@ -485,7 +516,10 @@ export const mainResponses: MainResponses = {
 
             // find existing show with same name and ask to replace
             const showName = normalizeShowName(show?.name)
-            const existingShow = showName ? allShows.find(({ id: existingId, name }) => existingId !== id && normalizeShowName(name) === showName) : null
+            const sameNameShows = showName ? allShows.filter(({ id: existingId, name }) => existingId !== id && normalizeShowName(name) === showName) : []
+            // no need to ask about other empty shows
+            if (emptyShowId) await loadShows(sameNameShows.map((a) => a.id))
+            const existingShow = emptyShowId ? sameNameShows.find((a) => hasSlides(a.id)) : sameNameShows[0]
             // const existingShowHasContent = existingShow && (await loadShows([existingShow.id])) && getSlidesText(get(showsCache)[existingShow.id].slides)
             if (existingShow && songOrigin !== "online") {
                 const useLocal = songOrigin === "local" || (await confirmCustom(`There is an existing show with the same name: ${existingShow.name}.<br><br>Would you like to use the local version instead of the one from ${providerName}?`))
@@ -495,6 +529,17 @@ export const mainResponses: MainResponses = {
                     updateExistingShow(existingShow.id)
                     continue
                 }
+            }
+
+            // if empty, reuse an existing empty show with the same name
+            if (emptyShowId) {
+                await loadShows(Object.keys(get(shows)).filter((a) => isEmptyShowId(a, emptyShowId)))
+                const freeId = getFreeEmptyShowId(emptyShowId)
+
+                replaceIds[id] = freeId
+                setProviderItemLink(data.providerId, id, freeId, undefined, onlineHash)
+                if (!get(shows)[freeId]) downloadShow(freeId)
+                continue
             }
 
             const targetId = existingShow?.id || id
@@ -520,11 +565,11 @@ export const mainResponses: MainResponses = {
                 if (show.timestamps) show.timestamps.modified = Date.now()
 
                 delete show.id
-                tempShows.push({ id: showId, show: { ...show, origin, name: checkName(show.name, showId) } })
+                tempShows.push({ id: showId, show: { ...show, origin } })
             }
         }
         // in placeholder mode provider shows are never imported
-        if (!placeholderMode) setTempShows(tempShows)
+        if (!placeholderMode) setTempShows(tempShows, { skipActiveProject: true })
 
         function createProviderProject(providerId: ContentProviderId, projectBase: Project) {
             const templateId = get(contentProviderData)[providerId]?.projectTemplate || ""
@@ -589,6 +634,8 @@ export const mainResponses: MainResponses = {
             }
             const project = existingProject ? projectBase : createProviderProject(data.providerId, projectBase)
 
+            project.providerItemIds = projectBase.shows.map((i) => i.providerItemId).filter(Boolean) as string[]
+
             // REPLACE IDS
             project.shows = project.shows.map((a) => {
                 const mappedId = replaceIds[a.id] || a.id
@@ -602,7 +649,7 @@ export const mainResponses: MainResponses = {
                 return { ...a, id: mappedId }
             })
 
-            if (existingProject) project.shows = mergeProviderProjectItems(existingProject.shows || [], project.shows)
+            if (existingProject) project.shows = mergeProviderProjectItems(existingProject.shows || [], project.shows, existingProject.providerItemIds)
             else createdProjectIds.push(projectId)
             history({ id: "UPDATE", newData: { data: project }, oldData: { id: projectId }, location: { page: "show", id: "project" } })
         })
@@ -689,6 +736,7 @@ export const mainResponses: MainResponses = {
             songbeamer: () => convertSongbeamerFiles(data),
             easyslides: () => convertEasyslides(data),
             verseview: () => convertVerseVIEW(data),
+            holyrics: () => convertHolyrics(data),
             // Media
             lessons: () => convertLessonsPresentation(data),
             // Other

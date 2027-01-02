@@ -49,6 +49,7 @@ import {
     scriptures,
     shows,
     showsCache,
+    sortedShowsList,
     slideTimelineSpeedMultiplier,
     special,
     stageShows,
@@ -73,7 +74,7 @@ import { arrayToObject, eachConnection, filterObjectArray, sendData, timedout } 
 
 export function storeSubscriber() {
     shows.subscribe(async (data) => {
-        if (await hasNewerUpdate("LISTENER_SHOWS", 800)) return
+        if (get(sortedShowsList).length && (await hasNewerUpdate("LISTENER_SHOWS", 800))) return
 
         // sendData(REMOTE, { channel: "SHOWS", data })
 
@@ -116,8 +117,8 @@ export function storeSubscriber() {
         // this is just for updating output slide pos I guess
         // sendData(REMOTE, { channel: "OUT" })
 
-        // cache shows data for faster show loading (if it's less than 100)
-        if (Object.keys(data).length < 100) updateCachedShows(data)
+        // cache shows data for faster show loading
+        updateCachedShows(data)
     })
 
     // show category metadata display

@@ -45,14 +45,18 @@
             id: "videopsalm",
             tutorial: "Find the .vpc or .json file(s) often located in Documents\\VideoPsalm\\Songbooks"
         },
-        { name: "OpenLP/OpenLyrics", extensions: ["xml", "sqlite"], id: "openlp" },
+        { name: "OpenLP/OpenLyrics", extensions: ["xml", "sqlite"], id: "openlp" }
+    ]
+
+    const text_more_formats: { name: string; extensions: string[]; id: string; shortcut?: string; tutorial?: string }[] = [
         { name: "OpenSong", extensions: [], id: "opensong" },
         { name: "MediaShout", extensions: ["ssc", "xml", "mdb"], id: "mediashout" }, // SSC (Songs5.mdb)
         { name: "Quelea", extensions: ["xml", "qsp"], id: "quelea" },
         { name: "SoftProjector", extensions: ["sps"], id: "softprojector" },
         { name: "Songbeamer", extensions: ["sng"], id: "songbeamer" },
         { name: "Easyslides", extensions: ["xml"], id: "easyslides" },
-        { name: "VerseVIEW", extensions: ["xml"], id: "verseview" }
+        { name: "VerseVIEW", extensions: ["xml"], id: "verseview" },
+        { name: "Holyrics", extensions: ["json"], id: "holyrics" }
     ]
 
     const media_formats = [
@@ -130,6 +134,26 @@
     </div>
 
     <Tip value="The best option would generally be to get a hold of the presentation as PDF format in the first place." top={20} />
+{:else if openedPage === "text_more"}
+    <MaterialButton class="popup-back" icon="back" iconSize={1.3} title="actions.back" on:click={() => (openedPage = "")} />
+
+    <div style="display: flex;flex-direction: column;gap: 5px;">
+        {#each text_more_formats as format}
+            <MaterialButton
+                variant="outlined"
+                style="justify-content: start;min-height: 50px;font-weight: normal;border: 1px solid var(--primary-lighter);"
+                on:click={() => {
+                    let name = translateText(format.name)
+                    sendMain(Main.IMPORT, { channel: format.id, format: { ...format, name } })
+                    displayTutorial(format)
+                }}
+                title={format.shortcut ? ` [${format.shortcut}]` : ""}
+            >
+                <img style="height: 32px;width: 40px;padding: 2px;" src="./import-logos/{format.id}.webp" alt="{format.id}-logo" draggable={false} />
+                <p>{translateText(format.name)}</p>
+            </MaterialButton>
+        {/each}
+    </div>
 {:else if openedPage === "freeshow_more"}
     <MaterialButton class="popup-back" icon="back" iconSize={1.3} title="actions.back" on:click={() => (openedPage = "")} />
 
@@ -241,7 +265,7 @@
         {/each}
 
         <MaterialButton variant="outlined" style="flex: 1;min-height: 50px;padding: 10px;gap: 5px;" on:click={() => (openedPage = "freeshow_more")}>
-            <p style="opacity: 0.9;">{translateText("create_show.more_options")}</p>
+            <p style="opacity: 0.9;">{translateText("main.more")}</p>
             <Icon style="opacity: 0.8;height: 60px;margin-right: -15px;" id="next" size={2} white />
         </MaterialButton>
     </div>
@@ -317,6 +341,11 @@
                 <p>{translateText(format.name)}</p>
             </MaterialButton>
         {/each}
+
+        <MaterialButton variant="outlined" style="width: calc((100% / 3) - (5px * 2 / 3));min-height: 50px;padding: 10px;gap: 5px;border: 1px solid var(--primary-lighter);" on:click={() => (openedPage = "text_more")}>
+            <p style="opacity: 0.9;">{translateText("main.more")}</p>
+            <Icon style="opacity: 0.8;height: 60px;margin-right: -15px;" id="next" size={2} white />
+        </MaterialButton>
     </div>
 {/if}
 

@@ -52,18 +52,17 @@ export function getFileName(path: string): string {
     return path
 }
 
-let pathJoiner = ""
 export function splitPath(path: string): string[] {
     if (typeof path !== "string") return []
     path = path.replace("file://", "")
-    if (path.indexOf("\\") > -1) pathJoiner = "\\"
-    if (path.indexOf("/") > -1) pathJoiner = "/"
-    return path.split(pathJoiner) || []
+    const separator = path.includes("/") ? "/" : path.includes("\\") ? "\\" : ""
+    return separator ? path.split(separator) : [path]
 }
 
 export function joinPath(path: string[]): string {
-    if (!pathJoiner) splitPath(path?.[0])
-    return path.join(pathJoiner)
+    const first = path?.[0] || ""
+    const joiner = first.includes("/") ? "/" : first.includes("\\") || /^[a-zA-Z]:$/.test(first) ? "\\" : "/"
+    return path.join(joiner)
 }
 
 export function isLocalFile(path: string): boolean {
@@ -302,7 +301,7 @@ export async function doesMediaExist(path: string, noCache = false) {
     return exists
 }
 
-export async function getMediaInfo(path: string): Promise<{ codecs: string[]; mimeType: string; mimeCodec: string } | null> {
+export async function getMediaInfo(path: string): Promise<{ codecs: string[]; videoCodecs?: string[]; mimeType: string; mimeCodec: string } | null> {
     let info: { path?: string; codecs: string[]; mimeType: string; mimeCodec: string } | null = null
     if (typeof path !== "string") return info
     if (!isLocalFile(path)) return info
@@ -333,17 +332,35 @@ export async function getMediaInfo(path: string): Promise<{ codecs: string[]; mi
 
 export async function isVideoSupported(path: string) {
     const info = await getMediaInfo(path)
-    if (!info?.codecs) return true
+    if (!info?.codecs?.length) return true
 
-    // HEVC (H.265) / Timecode
-    const unsupportedCodecs = /(hevc|ap4h|tmcd)/i
-    const isUnsupported = info.codecs.length && info.codecs.every((codec) => unsupportedCodecs.test(codec))
+    const videoCodecs = info.videoCodecs || []
+    if (!videoCodecs.length) {
+        if (info.codecs.every((codec) => /^tmcd$/i.test(codec))) {
+            newToast("toast.unsupported_video")
+            return false
+        }
+        return true
+    }
 
-    // not reliable:
-    // const isSupported = MediaSource.isTypeSupported(info.mimeCodec)
+    // Chromium's mediaCapabilities rejects "video/quicktime" even when <video> plays it fine
+    const mimeType = !info.mimeType || info.mimeType === "video/quicktime" ? "video/mp4" : info.mimeType
+    try {
+        for (const codec of videoCodecs) {
+            const { supported } = await navigator.mediaCapabilities.decodingInfo({
+                type: "file",
+                video: { contentType: `${mimeType}; codecs="${codec}"`, width: 1920, height: 1080, bitrate: 1_000_000, framerate: 30 }
+            })
+            if (!supported) {
+                newToast("toast.unsupported_video")
+                return false
+            }
+        }
+    } catch {
+        return true
+    }
 
-    if (isUnsupported) newToast("toast.unsupported_video")
-    return !isUnsupported
+    return true
 }
 
 export function setMediaTracks(data: { path: string; tracks: Subtitle[] }) {
@@ -472,7 +489,7 @@ export async function loadThumbnail(input: string, size: number = mediaSize.draw
     const data = await requestMain(Main.GET_THUMBNAIL, { input, size })
     if (!data) return ""
 
-    thumbnailLoaded(data)
+    if (data.output) thumbnailLoaded(data)
     return data.output
 }
 

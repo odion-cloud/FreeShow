@@ -1565,4 +1565,191 @@ describe("syncManager tests", () => {
             expect(_store.SHOWS?.store[originalId]?.name).toBe("My Song")
         })
     })
+
+    describe("project sync edge cases", () => {
+        const emptyProjects = () => ({ projects: {}, folders: {}, projectTemplates: {} })
+        const getProjectsFile = (deviceId: string) => path.join(h.userDataDir, deviceId, "projects.json")
+
+        function setDeviceProjects(deviceId: string, data: any) {
+            h.currentMachineId = deviceId
+            resetSyncManagerModule()
+            createStores()
+            const file = getProjectsFile(deviceId)
+            fs.mkdirSync(path.dirname(file), { recursive: true })
+            fs.writeFileSync(file, JSON.stringify(data))
+        }
+
+        async function syncDevice(deviceId: string) {
+            h.currentMachineId = deviceId
+            resetSyncManagerModule()
+            createStores()
+            await syncData({ id: "churchApps", churchId: "test-church", teamId: "test-team", method: "merge" })
+            return JSON.parse(fs.readFileSync(getProjectsFile(deviceId), "utf8"))
+        }
+
+        it("should sync a project created on Device A before Device B ever joined (2-device onboarding)", async () => {
+            setDeviceProjects("device-A", { ...emptyProjects(), projects: { "proj-init": { id: "proj-init", name: "Initial Project", modified: 1000 } } })
+            await syncDevice("device-A")
+
+            setDeviceProjects("device-B", emptyProjects())
+            const storeB = await syncDevice("device-B")
+            expect(storeB.projects["proj-init"]).toEqual({ id: "proj-init", name: "Initial Project", modified: 1000 })
+        })
+
+        it("should sync folders and projectTemplates between Device A and Device B", async () => {
+            const now = Date.now()
+            await createCloudState([], { devices: ["device-A", "device-B"], modified: { "device-A": now, "device-B": now } })
+
+            setDeviceProjects("device-A", {
+                projects: {},
+                folders: { "folder-1": { name: "Sunday Services", modified: 1000 } },
+                projectTemplates: { "tpl-1": { name: "Service Template", modified: 1000 } }
+            })
+            await syncDevice("device-A")
+
+            setDeviceProjects("device-B", emptyProjects())
+            const storeB = await syncDevice("device-B")
+            expect(storeB.folders["folder-1"]).toEqual({ name: "Sunday Services", modified: 1000 })
+            expect(storeB.projectTemplates["tpl-1"]).toEqual({ name: "Service Template", modified: 1000 })
+        })
+
+        it("should sync a project missing a modified timestamp when marked as created", async () => {
+            const now = Date.now()
+            await createCloudState([{ name: "PROJECTS.json", content: JSON.stringify({ ...emptyProjects(), projects: { "proj-no-ts": { name: "No Timestamp Project" } } }) }], {
+                devices: ["device-A", "device-B"],
+                modified: { "device-A": now, "device-B": now },
+                created: { "PROJECTS_projects.proj-no-ts": ["device-A"] }
+            })
+
+            setDeviceProjects("device-B", emptyProjects())
+            const storeB = await syncDevice("device-B")
+            expect(storeB.projects["proj-no-ts"]).toEqual({ name: "No Timestamp Project" })
+        })
+
+        it("should download an unmarked cloud project for an already-registered device instead of silently dropping it", async () => {
+            const now = Date.now()
+            const project = { id: "proj-unmarked", name: "Unmarked Project", modified: now }
+            await createCloudState([{ name: "PROJECTS.json", content: JSON.stringify({ ...emptyProjects(), projects: { "proj-unmarked": project } }) }], {
+                devices: ["device-A", "device-B"],
+                modified: { "device-A": now, "device-B": now },
+                created: {}
+            })
+
+            setDeviceProjects("device-B", emptyProjects())
+            const storeB = await syncDevice("device-B")
+            expect(storeB.projects["proj-unmarked"]).toEqual(project)
+        })
+
+        it("should still sync cloud projects after changes.json version mismatch resets the ledger", async () => {
+            const now = Date.now()
+            const project = { id: "proj-after-reset", name: "After Reset", modified: now }
+            await createCloudState([{ name: "PROJECTS.json", content: JSON.stringify({ ...emptyProjects(), projects: { "proj-after-reset": project } }) }], {
+                version: "0.0.1",
+                devices: ["device-A", "device-B"],
+                modified: { "device-A": now, "device-B": now },
+                created: {}
+            })
+
+            setDeviceProjects("device-B", emptyProjects())
+            const storeB = await syncDevice("device-B")
+            expect(storeB.projects["proj-after-reset"]).toEqual(project)
+        })
+
+        it("should not revert a project edited locally with the same modified timestamp as cloud", async () => {
+            const now = Date.now()
+            const lastWeek = { id: "sunday-1", name: "Last Week Service 1", modified: 1000, shows: [] }
+            const thisWeek = { id: "sunday-1", name: "This Week Service 1", modified: 1000, shows: [{ id: "song-1" }] }
+
+            await createCloudState([{ name: "PROJECTS.json", content: JSON.stringify({ ...emptyProjects(), projects: { "sunday-1": lastWeek } }) }], {
+                devices: ["device-A", "device-B"],
+                modified: { "device-A": now, "device-B": now },
+                created: {}
+            })
+
+            setDeviceProjects("device-A", { ...emptyProjects(), projects: { "sunday-1": thisWeek } })
+            const storeA = await syncDevice("device-A")
+            expect(storeA.projects["sunday-1"].name).toBe("This Week Service 1")
+
+            setDeviceProjects("device-B", { ...emptyProjects(), projects: { "sunday-1": lastWeek } })
+            const storeB = await syncDevice("device-B")
+            expect(storeB.projects["sunday-1"].name).toBe("This Week Service 1")
+        })
+
+        it("should keep project show ID valid when two local show files collide on the same ID during sync", async () => {
+            const now = Date.now()
+            const showId = "shared-song-id"
+            const showsDirB = path.join(h.userDataDir, "device-B", "Shows")
+
+            await createCloudState(
+                [
+                    { name: "SHOWS/Old Title.show", content: JSON.stringify([showId, { name: "Old Title", slides: {}, timestamps: { modified: now } }]) },
+                    { name: "SHOWS/New Title.show", content: JSON.stringify([showId, { name: "New Title", slides: {}, timestamps: { modified: now + 1000 } }]) },
+                    { name: "PROJECTS.json", content: JSON.stringify({ ...emptyProjects(), projects: { "proj-1": { id: "proj-1", name: "Service", modified: now, shows: [{ id: showId }] } } }) }
+                ],
+                {
+                    devices: ["device-A", "device-B"],
+                    modified: { "device-A": now, "device-B": now },
+                    created: { "SHOWS_CONTENT_Old Title.show": ["device-A"], "SHOWS_CONTENT_New Title.show": ["device-A"], "PROJECTS_projects.proj-1": ["device-A"] }
+                }
+            )
+
+            setDeviceProjects("device-B", emptyProjects())
+            fs.mkdirSync(showsDirB, { recursive: true })
+            await writeFileAsync(path.join(showsDirB, "Old Title.show"), JSON.stringify([showId, { name: "Old Title", slides: {}, timestamps: { modified: now } }]))
+            if (_store.SHOWS) _store.SHOWS.store = { [showId]: { name: "Old Title", category: null, timestamps: { modified: now } } }
+
+            const storeB = await syncDevice("device-B")
+            const referencedShowId = storeB.projects["proj-1"].shows[0].id
+            expect(_store.SHOWS?.store[referencedShowId]?.name).toBe("New Title")
+        })
+
+        it("should keep shows added to the same project on two different devices before syncing", async () => {
+            const now = Date.now()
+            const baseProject = { id: "proj-shared", name: "Sunday", modified: now, shows: [{ id: "song-base" }] }
+            await createCloudState([{ name: "PROJECTS.json", content: JSON.stringify({ ...emptyProjects(), projects: { "proj-shared": baseProject } }) }], {
+                devices: ["device-A", "device-B"],
+                modified: { "device-A": now, "device-B": now },
+                created: {}
+            })
+
+            setDeviceProjects("device-A", { ...emptyProjects(), projects: { "proj-shared": { ...baseProject, modified: now + 1000, shows: [{ id: "song-base" }, { id: "song-A" }] } } })
+            await syncDevice("device-A")
+
+            setDeviceProjects("device-B", { ...emptyProjects(), projects: { "proj-shared": { ...baseProject, modified: now + 2000, shows: [{ id: "song-base" }, { id: "song-B" }] } } })
+            const storeB = await syncDevice("device-B")
+
+            const showIds = storeB.projects["proj-shared"].shows.map((s: any) => s.id)
+            expect(showIds).toContain("song-A")
+            expect(showIds).toContain("song-B")
+        })
+
+        it("should keep show ID and cache consistent on rename in read_only mode", async () => {
+            const now = Date.now()
+            const showId = "ro-rename-id"
+            const showsDirB = path.join(h.userDataDir, "device-B", "Shows")
+
+            await createCloudState(
+                [
+                    { name: "SHOWS/Renamed Song.show", content: JSON.stringify([showId, { name: "Renamed Song", slides: {}, timestamps: { modified: now + 1000 } }]) },
+                    { name: "PROJECTS.json", content: JSON.stringify({ ...emptyProjects(), projects: { "proj-ro": { id: "proj-ro", name: "Service", modified: now, shows: [{ id: showId }] } } }) }
+                ],
+                {
+                    devices: ["device-A", "device-B"],
+                    modified: { "device-A": now, "device-B": now },
+                    created: { "SHOWS_CONTENT_Renamed Song.show": ["device-A"], "PROJECTS_projects.proj-ro": ["device-A"] }
+                }
+            )
+
+            setDeviceProjects("device-B", emptyProjects())
+            fs.mkdirSync(showsDirB, { recursive: true })
+            await writeFileAsync(path.join(showsDirB, "Original Song.show"), JSON.stringify([showId, { name: "Original Song", slides: {}, timestamps: { modified: now } }]))
+            if (_store.SHOWS) _store.SHOWS.store = { [showId]: { name: "Original Song", category: null, timestamps: { modified: now } } }
+
+            await syncData({ id: "churchApps", churchId: "test-church", teamId: "test-team", method: "read_only" })
+
+            expect(fs.existsSync(path.join(showsDirB, "Original Song.show"))).toBe(false)
+            expect(fs.existsSync(path.join(showsDirB, "Renamed Song.show"))).toBe(true)
+            expect(_store.SHOWS?.store[showId]?.name).toBe("Renamed Song")
+        })
+    })
 })

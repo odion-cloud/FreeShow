@@ -12,7 +12,7 @@ import { installStreamLinks } from "./streamLink"
 
 // wait to log messages until after intial load is done
 let appLoaded = false
-const LOG_MESSAGES: boolean = process.env.NODE_ENV !== "production"
+const LOG_MESSAGES: boolean = process.env.NODE_ENV === "development"
 const filteredChannelsData: string[] = [
     "PLAYING_VIDEO_STATE",
     "VISUALIZER_DATA",

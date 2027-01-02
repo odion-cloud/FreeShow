@@ -1,6 +1,7 @@
 import { isAudioEnabled } from "../../audio/processAudio"
 import { BlackmagicBridge as BlackmagicSender } from "../../blackmagic/BlackmagicBridge"
 import { OutputHelper } from "../../output/OutputHelper"
+import { OutputFade } from "../../output/helpers/OutputFade"
 import { getRtmpEncoderSetting } from "../../streaming/encoderDetection"
 import { OutputRecording } from "../../streaming/OutputRecording"
 import { EncoderBridge } from "../../streaming/RtmpBridge"
@@ -39,9 +40,14 @@ export class CaptureLifecycle {
             return
         }
 
-        // a displayed output is captured from a hidden offscreen surface, not capturePage on main
-        OutputHelper.Lifecycle.createCaptureSurface(id)
+        // a displayed output is captured from a hidden offscreen surface, not capturePage on main.
+        // On macOS, skip the offscreen capture surface for recorder-only capture on displayed outputs:
+        // switching a live output window to OSR + OutputPresenter causes VideoToolbox HEVC videos to render black.
+        const isMacRecorderOnly = process.platform === "darwin" && this.isRecorderOnly(captureOptions.options)
+        if (!isMacRecorderOnly) OutputHelper.Lifecycle.createCaptureSurface(id)
         captureOptions.window = OutputHelper.renderWindow(output) || output.window
+
+        OutputFade.reset(id)
 
         this.activeCaptures.add(id)
         CaptureHelper.updateFramerate(id)
@@ -50,7 +56,7 @@ export class CaptureLifecycle {
         // OSR outputs are paint-driven: force a fresh paint so newly enabled consumers get a frame even on static content
         if (output.osr) {
             try {
-                const wc = output.window.webContents
+                const wc = (OutputHelper.renderWindow(output) || output.window).webContents
                 if (!wc.isPainting()) wc.startPainting()
             } catch {
                 // window tearing down
@@ -67,6 +73,11 @@ export class CaptureLifecycle {
             this.captureLoopToken[id] = token
             this.runCaptureLoop(id, token, output)
         }
+    }
+
+    private static isRecorderOnly(options: { [key: string]: boolean } | undefined): boolean {
+        if (!options?.recorder) return false
+        return Object.entries(options).every(([key, enabled]) => key === "recorder" || !enabled)
     }
 
     private static updateCaptureToggles(id: string, captureOptions: any, toggle: { [key: string]: boolean }) {

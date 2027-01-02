@@ -5,6 +5,7 @@
     import { requestMain, sendMain } from "../../../IPC/main"
     import { activePage, activePopup, activeShow, activeTriggerFunction, cloudSyncData, connections, contentProviderData, disabledServers, maxConnections, notFound, obsData, outputs, popupData, ports, projectTemplates, providerConnections, saved, serverData, special } from "../../../stores"
     import { translateText } from "../../../utils/language"
+    import { stopPcoPlanChangeWatcher } from "../../../utils/pcoPlanSync"
     import { startRemoteController, stopRemoteController } from "../../../utils/remoteController"
     import { contentProviderSync } from "../../../utils/startup"
     import { keysToID, sortByName } from "../../helpers/array"
@@ -19,7 +20,6 @@
     import MaterialTextInput from "../../inputs/MaterialTextInput.svelte"
     import MaterialToggleSwitch from "../../inputs/MaterialToggleSwitch.svelte"
     import Tip from "../../main/Tip.svelte"
-    import { stopPcoPlanChangeWatcher } from "../../../utils/pcoPlanSync"
 
     let ip = "localhost"
 
@@ -122,7 +122,11 @@
                 }
             }
 
-            const data = providerId === "planningcenter" ? { syncFolderIds: $contentProviderData.planningcenter?.syncFolderIds || [], songOrigin: $contentProviderData.planningcenter?.songOrigin || "" } : undefined
+            // choose what folders to sync before importing anything
+            const chooseFolders = providerId === "planningcenter" && !$contentProviderData.planningcenter?.syncFolderIds?.length
+            if (chooseFolders) updateProvider("planningcenter", "chooseFolders", true)
+
+            const data = providerId === "planningcenter" ? { syncFolderIds: $contentProviderData.planningcenter?.syncFolderIds || [], songOrigin: $contentProviderData.planningcenter?.songOrigin || "", connectOnly: chooseFolders } : undefined
             sendMain(Main.PROVIDER_LOAD_SERVICES, { providerId, cloudOnly: cloudOnly[providerId] || false, data })
         } else {
             if ($cloudSyncData.enabled && providerId === $cloudSyncData.id) {
@@ -146,6 +150,11 @@
     }
 
     function syncContentProvider() {
+        if ($providerConnections.planningcenter && $contentProviderData.planningcenter?.chooseFolders) {
+            activePopup.set("sync_folders")
+            return
+        }
+
         contentProviderSync()
 
         activeShow.set(null)
@@ -166,11 +175,11 @@
     $: projectTemplateOptions = [{ value: "", label: translateText("main.none") }, ...sortByName(keysToID($projectTemplates)).map(({ id, name }) => ({ value: id, label: name }))]
 
     $: providerOriginOptions = [
-        { value: "", label: "Ask when existing show is found", data: "Ask to use online or local, if existing both places, first time" },
-        { value: "local", label: "Prioritize local instance", data: "Use local if existing, download if not" },
+        { value: "", label: translateText("settings.ask_if_match"), data: "Ask to use online or local, if existing both places, first time" },
+        { value: "local", label: translateText("settings.prioritize_local"), data: "Use local if existing, download if not" },
         // currently for Planning Center only
-        ...($providerConnections.planningcenter ? [{ value: "placeholder", label: "Always use local instance", data: "Creates placeholders for unmatched shows" }] : []),
-        { value: "online", label: "Always use online instance", data: "Online instance will always be used" }
+        ...($providerConnections.planningcenter ? [{ value: "placeholder", label: translateText("settings.use_local"), data: "Creates placeholders for unmatched shows" }] : []),
+        { value: "online", label: translateText("settings.use_online"), data: "Online instance will always be used" }
     ]
 
     // OnStage
@@ -313,7 +322,7 @@
     </InputRow>
 {:else if $providerConnections.planningcenter}
     <!-- Planning Center connected -->
-    <Title label="Content Provider: Planning Center" icon="list" />
+    <Title label="settings.content_provider: Planning Center" icon="list" />
 
     <InputRow>
         <MaterialButton on:click={() => contentProviderConnect("planningcenter")} style="flex: 1;border-bottom: 2px solid var(--connected) !important;" icon="logout">
@@ -338,13 +347,13 @@
         </InputRow>
     {/if}
 
-    <MaterialDropdown label="Song origin" options={providerOriginOptions} value={$contentProviderData.planningcenter?.songOrigin || ""} on:change={(e) => updateProvider("planningcenter", "songOrigin", e.detail)} />
+    <MaterialDropdown label="settings.song_origin" options={providerOriginOptions} value={$contentProviderData.planningcenter?.songOrigin || ""} on:change={(e) => updateProvider("planningcenter", "songOrigin", e.detail)} />
     {#if Object.keys($projectTemplates).length}
         <MaterialDropdown label="actions.project_template" options={projectTemplateOptions} value={$contentProviderData.planningcenter?.projectTemplate || ""} on:change={(e) => updateProvider("planningcenter", "projectTemplate", e.detail)} />
     {/if}
 {:else if $providerConnections.churchApps && !cloudOnly.churchApps}
     <!-- ChurchApps connected -->
-    <Title label="Content Provider: ChurchApps" icon="list" />
+    <Title label="settings.content_provider: ChurchApps" icon="list" />
 
     <InputRow>
         <MaterialButton on:click={() => contentProviderConnect("churchApps")} style="flex: 1;border-bottom: 2px solid var(--connected) !important;" icon="logout">
@@ -366,7 +375,7 @@
     {/if}
 {:else if $providerConnections.amazinglife}
     <!-- APlay connected -->
-    <Title label="Content Provider: APlay" icon="list" />
+    <Title label="settings.content_provider: APlay" icon="list" />
 
     <InputRow>
         <MaterialButton on:click={() => contentProviderConnect("amazinglife")} style="flex: 1;border-bottom: 2px solid var(--connected) !important;" icon="logout">
@@ -379,7 +388,7 @@
     </InputRow>
 {:else if $providerConnections.onstage}
     <!-- OnStage connected -->
-    <Title label="Content Provider: OnStage" icon="list" />
+    <Title label="settings.content_provider: OnStage" icon="list" />
 
     <InputRow>
         <MaterialButton on:click={() => contentProviderConnect("onstage")} style="flex: 1;border-bottom: 2px solid var(--connected) !important;" icon="logout">
