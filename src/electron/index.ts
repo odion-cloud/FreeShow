@@ -302,7 +302,7 @@ function mainWindowLoaded() {
 export async function loadWindowContent(window: BrowserWindow, type: null | "output" | "media" = null) {
     const mainOutput = type === null
 
-    if (isProd) window.loadFile("public/index.html").catch(loadingFailed)
+    if (isProd) window.loadFile(process.env.FS_HTML_ENTRY || "public/index.html").catch(loadingFailed)
     else {
         // Keep DevTools closed by default (saves ~250–470 MB RAM); set FS_DEVTOOLS=1 or press Ctrl+Shift+I when needed
         if (mainOutput && process.env.FS_DEVTOOLS === "1") openDevTools(window)

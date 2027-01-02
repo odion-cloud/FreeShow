@@ -3,6 +3,7 @@
 # package-lock.json
 
 /node_modules/
+/public/index.prod.html
 /public/build/
 /public/release.json
 /public/*.js.map
