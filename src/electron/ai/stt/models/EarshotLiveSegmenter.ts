@@ -12,11 +12,11 @@ export const EARSHOT_SAMPLE_RATE = 16000
 export const EARSHOT_FRAME_SAMPLES = 480 // 30 ms at 16 kHz
 export const EARSHOT_PREROLL_FRAMES = 17 // ~0.51 s pre-roll before speech onset
 export const EARSHOT_MIN_SPEECH_FRAMES = 8 // ~0.24 s continuous speech to open utterance
-export const EARSHOT_END_SILENCE_FRAMES = 10 // ~0.30 s trailing silence snappily commits finished phrases
+export const EARSHOT_END_SILENCE_FRAMES = 14 // ~0.42 s default trailing silence (Cohere Q4 overrides to 20 = 0.60 s)
 export const EARSHOT_TRAILING_KEEP_FRAMES = 5 // ~0.15 s release tail preserved at end of pause
-export const EARSHOT_MAX_SEGMENT_SAMPLES = 3.4 * EARSHOT_SAMPLE_RATE // 3.4 s max sliding segment to bound O(N) CPU latency
-export const EARSHOT_SPLIT_SEARCH_START = 1.0 * EARSHOT_SAMPLE_RATE
-export const EARSHOT_SPLIT_SEARCH_END = 0.25 * EARSHOT_SAMPLE_RATE
+export const EARSHOT_MAX_SEGMENT_SAMPLES = 4.8 * EARSHOT_SAMPLE_RATE // balanced default sliding segment
+export const EARSHOT_SPLIT_SEARCH_START = 1.4 * EARSHOT_SAMPLE_RATE
+export const EARSHOT_SPLIT_SEARCH_END = 0.35 * EARSHOT_SAMPLE_RATE
 export const EARSHOT_SPLIT_WIN = Math.round(0.1 * EARSHOT_SAMPLE_RATE) // 100 ms search window
 export const EARSHOT_SPLIT_STEP = Math.round(0.01 * EARSHOT_SAMPLE_RATE) // 10 ms stride
 export const EARSHOT_NOISE_HISTORY = 100 // ~3.0 s sliding window
@@ -171,13 +171,19 @@ export class EarshotLiveSegmenter {
     version = 0
 
     private readonly maxSegmentSamples: number
+    private readonly endSilenceFrames: number
+    private readonly splitSearchStart: number
+    private readonly splitSearchEnd: number
     private carry = new Float32Array(0)
     private preroll: Float32Array[] = []
     private noiseHistory: number[] = []
     private open: OpenUtterance | null = null
 
-    constructor(opts?: { maxSegmentSamples?: number }) {
+    constructor(opts?: { maxSegmentSamples?: number; endSilenceFrames?: number; splitSearchStart?: number; splitSearchEnd?: number }) {
         this.maxSegmentSamples = Math.max(2 * EARSHOT_SAMPLE_RATE, opts?.maxSegmentSamples || EARSHOT_MAX_SEGMENT_SAMPLES)
+        this.endSilenceFrames = Math.max(8, opts?.endSilenceFrames || EARSHOT_END_SILENCE_FRAMES)
+        this.splitSearchStart = Math.max(EARSHOT_FRAME_SAMPLES * 4, opts?.splitSearchStart || EARSHOT_SPLIT_SEARCH_START)
+        this.splitSearchEnd = Math.max(EARSHOT_FRAME_SAMPLES, opts?.splitSearchEnd || EARSHOT_SPLIT_SEARCH_END)
     }
 
     isSpeaking(): boolean {
@@ -302,12 +308,12 @@ export class EarshotLiveSegmenter {
             this.open.trailingSilenceFrames++
         }
 
-        if (this.open.trailingSilenceFrames >= EARSHOT_END_SILENCE_FRAMES) {
+        if (this.open.trailingSilenceFrames >= this.endSilenceFrames) {
             const enoughSpeech = this.open.speechFrames >= EARSHOT_MIN_SPEECH_FRAMES
             let seg: LiveSegment | null = null
             if (enoughSpeech) {
                 const full = concatFloat32(this.open.parts, this.open.samples)
-                const dropFrames = Math.max(0, EARSHOT_END_SILENCE_FRAMES - EARSHOT_TRAILING_KEEP_FRAMES)
+                const dropFrames = Math.max(0, this.endSilenceFrames - EARSHOT_TRAILING_KEEP_FRAMES)
                 const keepSamples = Math.max(EARSHOT_FRAME_SAMPLES, full.length - dropFrames * EARSHOT_FRAME_SAMPLES)
                 seg = {
                     audio: full.subarray(0, keepSamples),
@@ -323,8 +329,8 @@ export class EarshotLiveSegmenter {
 
         if (this.open.samples >= this.maxSegmentSamples) {
             const full = concatFloat32(this.open.parts, this.open.samples)
-            const lo = Math.max(EARSHOT_FRAME_SAMPLES, full.length - EARSHOT_SPLIT_SEARCH_START)
-            const hi = Math.max(lo + 1, full.length - EARSHOT_SPLIT_SEARCH_END)
+            const lo = Math.max(EARSHOT_FRAME_SAMPLES, full.length - this.splitSearchStart)
+            const hi = Math.max(lo + 1, full.length - this.splitSearchEnd)
 
             let cut = lo
             let minRms = Infinity
@@ -395,9 +401,9 @@ export function shedStaleQueueItems<T extends BacklogShedItem>(
 
     if (queue.length <= 1) return { promoted, droppedCount }
 
-    // 2. Keep strictly <= 1 queued live-head segment whenever backlog exceeds 1 item or maxLagSamples
+    // 2. Keep backlog bounded within maxLagSamples (never silently drop the second utterance when under lag budget)
     let totalQueued = queue.reduce((acc, item) => acc + item.audio.length, 0)
-    while (queue.length > 1 && (queue.length > 1 || totalQueued > maxLagSamples)) {
+    while (queue.length > 1 && totalQueued > maxLagSamples) {
         const stale = queue.shift()!
         totalQueued -= stale.audio.length
         const partial = (stale.partial || "").trim()

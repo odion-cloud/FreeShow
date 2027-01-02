@@ -18,7 +18,7 @@ function postJson(path: string, body?: Record<string, any>): Promise<{ status: n
                     "Content-Type": "application/json",
                     "Content-Length": Buffer.byteLength(payload)
                 },
-                timeout: 15_000
+                timeout: 35_000
             },
             (res) => {
                 let raw = ""

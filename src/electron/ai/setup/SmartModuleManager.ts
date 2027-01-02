@@ -346,11 +346,11 @@ export class SmartModuleManager {
         this.downloadManager?.cancel()
     }
 
-    static async start(): Promise<{ ok: boolean; status?: SmartModuleStatus; error?: string }> {
+    static async start(includeStatus = false): Promise<{ ok: boolean; status?: SmartModuleStatus; error?: string }> {
         this.lastError = ""
         const already = await this.probeHealth()
         if (already.ok) {
-            return { ok: true, status: await this.getStatus() }
+            return includeStatus ? { ok: true, status: await this.getStatus() } : { ok: true }
         }
 
         const exe = this.getBinaryPath()
@@ -388,8 +388,8 @@ export class SmartModuleManager {
             const deadline = Date.now() + 8000
             while (Date.now() < deadline) {
                 const h = await this.probeHealth()
-                if (h.ok) return { ok: true, status: await this.getStatus() }
-                await new Promise((r) => setTimeout(r, 250))
+                if (h.ok) return includeStatus ? { ok: true, status: await this.getStatus() } : { ok: true }
+                await new Promise((r) => setTimeout(r, 200))
             }
             return { ok: false, error: "FreeShow Smart started but did not respond on port 5520." }
         } catch (err) {

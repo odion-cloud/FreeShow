@@ -1,4 +1,5 @@
 import { getLLMManager } from "./llmManager"
+import { TEXT_CORRECTION_PROMPT } from "./prompts"
 export { applyPersonalDictionary } from "./personalDictionary"
 
 export type BrainOperatorToolName =
@@ -140,6 +141,36 @@ export async function planBrainOperatorActions(
         if (!res || !Array.isArray(res.actions) || !res.actions.length) return null
         if (typeof res.confidence !== "number" || res.confidence < 0.8) return null
         return { actions: res.actions.slice(0, 5), confidence: res.confidence }
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Lightweight fail-open grammar/ASR cleanup (inspired by cthboss001/texai).
+ * Polishes committed sermon note prose asynchronously off the live STT hot path;
+ * returns null on any error, empty output, or runaway length so callers keep original text cleanly.
+ */
+export async function polishNoteTextWithBrain(rawText: string): Promise<string | null> {
+    const clean = (rawText || "").trim()
+    if (clean.length < 24 || clean.length > 1800) return null
+    const llm = getLLMManager()
+    if (!llm) return null
+
+    try {
+        const res = await llm.request<string>({
+            systemPrompt: TEXT_CORRECTION_PROMPT,
+            temperature: 0.1,
+            maxTokens: Math.min(512, Math.max(96, Math.ceil(clean.length / 3) + 64)),
+            prompt: clean
+        })
+        const out = typeof res === "string" ? res.trim() : ""
+        if (!out || out.length < Math.floor(clean.length * 0.45) || out.length > Math.ceil(clean.length * 1.65) + 80) {
+            return null
+        }
+        // Reject prompt-echo or instruction leaks
+        if (/fix grammar|return only the corrected|speech-to-text errors/i.test(out)) return null
+        return out
     } catch {
         return null
     }

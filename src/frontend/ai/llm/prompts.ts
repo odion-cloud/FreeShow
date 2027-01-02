@@ -412,6 +412,10 @@ export const CHAT_RESPONSE_SCHEMA = {
     required: ["content"]
 }
 
+// Compact fail-open grammar & ASR cleanup prompt (inspired by cthboss001/texai)
+export const TEXT_CORRECTION_PROMPT =
+    "Fix grammar, spelling, punctuation, and speech-to-text errors in this church sermon note while preserving the exact meaning, speaker's voice, and all Bible references. Never invent new points or add commentary. Return only the corrected text."
+
 // Summary Notes (Textbook Sermon Note Formatter)
 
 export const SERMON_NOTE_PROMPT = `

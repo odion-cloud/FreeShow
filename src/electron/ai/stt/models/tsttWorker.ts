@@ -58,16 +58,16 @@ interface SegmentJob extends LiveSegment {
 }
 
 const FAST_PARTIAL_EVERY_SAMPLES = Math.round(0.14 * SAMPLE_RATE) // snappy streaming update for lightweight TDT/CTC
-const COHERE_Q4_PARTIAL_EVERY_SAMPLES = Math.round(1.35 * SAMPLE_RATE)
-const COHERE_Q8_PARTIAL_EVERY_SAMPLES = Math.round(1.50 * SAMPLE_RATE)
+const COHERE_Q4_PARTIAL_EVERY_SAMPLES = Math.round(1.45 * SAMPLE_RATE)
+const COHERE_Q8_PARTIAL_EVERY_SAMPLES = Math.round(1.55 * SAMPLE_RATE)
 const FAST_PARTIAL_DUTY = 0.72
-const COHERE_Q4_PARTIAL_DUTY = 0.20
+const COHERE_Q4_PARTIAL_DUTY = 0.22
 const COHERE_Q8_PARTIAL_DUTY = 0.18 // Keep CPU cool & zero backlog on multi-hour sermons
-const MIN_DECODE_SAMPLES = Math.round(0.20 * SAMPLE_RATE)
-const COHERE_Q4_MAX_SEGMENT_SAMPLES = Math.round(4.2 * SAMPLE_RATE)
-const COHERE_Q8_MAX_SEGMENT_SAMPLES = Math.round(3.6 * SAMPLE_RATE)
-const MAX_QUEUED_BACKLOG_SAMPLES = Math.round(2.6 * SAMPLE_RATE)
-const MAX_COHERE_CONTEXT_INPUT_SAMPLES = Math.round(2.4 * SAMPLE_RATE)
+const MIN_DECODE_SAMPLES = Math.round(0.24 * SAMPLE_RATE)
+const COHERE_Q4_MAX_SEGMENT_SAMPLES = Math.round(7.5 * SAMPLE_RATE)
+const COHERE_Q8_MAX_SEGMENT_SAMPLES = Math.round(6.0 * SAMPLE_RATE)
+const MAX_QUEUED_BACKLOG_SAMPLES = Math.round(8.0 * SAMPLE_RATE)
+const MAX_COHERE_CONTEXT_INPUT_SAMPLES = Math.round(4.5 * SAMPLE_RATE)
 
 // Bypass TypeScript's CommonJS transpilation of dynamic import() for .mjs ESM runtime helpers.
 const importEsm = new Function("u", "return import(u)") as (url: string) => Promise<any>
@@ -126,16 +126,24 @@ export class TsttDriver implements TranscriptionDriver {
         this.isCohereQ8 = isCohereQ8
         if (isCohere) {
             this.segmenter = new EarshotLiveSegmenter({
-                maxSegmentSamples: isCohereQ8 ? COHERE_Q8_MAX_SEGMENT_SAMPLES : COHERE_Q4_MAX_SEGMENT_SAMPLES
+                maxSegmentSamples: isCohereQ8 ? COHERE_Q8_MAX_SEGMENT_SAMPLES : COHERE_Q4_MAX_SEGMENT_SAMPLES,
+                endSilenceFrames: 20, // 0.60 s silence keeps clauses intact and stops Cohere multilingual drift
+                splitSearchStart: Math.round(2.0 * SAMPLE_RATE),
+                splitSearchEnd: Math.round(0.45 * SAMPLE_RATE)
             })
         }
 
         const wasmMod = await importEsm(pathToFileURL(path.join(tsttRuntimeDir, "tstt-wasm.mjs")).href)
 
-        const simdVariant = wasmMod.pickVariant?.() || "simd128"
-        const wasmName = isCohere ? `tstt-lib-cohere-${simdVariant}-mt.wasm` : `tstt-lib-${simdVariant}-mt.wasm`
-        const wasmPath = path.join(tsttRuntimeDir, wasmName)
-        if (!fs.existsSync(wasmPath)) throw new Error(`Missing tstt WASM runtime: ${wasmName}`)
+        // Upstream tstt-wasm.mjs notes Relaxed SIMD is ~5% slower on x86_64 V8 in Node, so prefer simd128 on x64
+        const detectedVariant = wasmMod.pickVariant?.() || "simd128"
+        const simdVariant = process.arch === "x64" ? "simd128" : detectedVariant
+        const preferredWasm = isCohere ? `tstt-lib-cohere-${simdVariant}-mt.wasm` : `tstt-lib-${simdVariant}-mt.wasm`
+        const fallbackWasm = isCohere ? `tstt-lib-cohere-${detectedVariant}-mt.wasm` : `tstt-lib-${detectedVariant}-mt.wasm`
+        const wasmPath = fs.existsSync(path.join(tsttRuntimeDir, preferredWasm))
+            ? path.join(tsttRuntimeDir, preferredWasm)
+            : path.join(tsttRuntimeDir, fallbackWasm)
+        if (!fs.existsSync(wasmPath)) throw new Error(`Missing tstt WASM runtime: ${preferredWasm}`)
 
         // Upstream tstt recommends capping threads at 4 (cores - 1) to avoid pthread contention on hybrid laptops
         const threads = Math.min(4, Math.max(1, os.cpus().length - 1))
@@ -259,7 +267,7 @@ export class TsttDriver implements TranscriptionDriver {
             this.isCohere &&
             !this.jobs.length &&
             prepared.length < MAX_COHERE_CONTEXT_INPUT_SAMPLES &&
-            this.ewmaRtf < 0.35
+            this.ewmaRtf < 0.55
         const ctx = canUseLeftCtx ? this.rollingCtx.buildMerged(prepared, startSample) : { audio: prepared, prefixWordCount: 0, prefixNormWords: [] }
 
         const t0 = performance.now()

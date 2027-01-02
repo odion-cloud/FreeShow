@@ -9,7 +9,7 @@ export interface SttModelDefinition {
     id: string
     name: string
     description?: string
-    runtime: "tstt" | "earshot" | "addon" | "sherpa" | "brain" | "tinyasr" | "kirinki" | "miskal"
+    runtime: "tstt" | "earshot" | "addon" | "sherpa" | "brain" | "tinyasr"
     totalBytes: number
     revision: string
     /** Custom destination folder relative to userData/bin when runtime === "addon" */
@@ -26,8 +26,6 @@ export interface SttModelDefinition {
 }
 
 const PEEL_LISTEN_71MB_BASE = "https://huggingface.co/BananaPeelLabs/peel-listen-1/resolve/main/71mb"
-const MISKAL_EN_BASE = "https://huggingface.co/freyavoice/miskal-en/resolve/main"
-const KIRINKI_110M_ONNX_BASE = "https://huggingface.co/FeanorLabs/Kirinki-110M/resolve/main/onnx"
 const SHERPA_PARAKEET_V2_TAR_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2"
 const SHERPA_ENHANCE_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models"
 
@@ -64,36 +62,6 @@ export const STT_MODEL_REGISTRY: Record<string, SttModelDefinition> = {
             { file: "tinyasr.wasm", url: "https://raw.githubusercontent.com/dkaraush/tinyasr/main/web/tinyasr.wasm", sha256: "" },
             { file: "silero_vad.onnx.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz", sha256: "" },
             { file: "en-ru-uk.tzf.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz", sha256: "" }
-        ]
-    },
-    "miskal-en": {
-        id: "miskal-en",
-        name: "Freya Miskal Nano EN (7.7 MB Pure Rust — Ultra-Light)",
-        description: "7.7 MB Apache-2.0 looped Conformer + ternary LM (<40 MB RAM, ultra-fast pure-Rust CPU engine).",
-        runtime: "miskal",
-        totalBytes: 7_751_628,
-        revision: "miskal-en-lm-v1",
-        files: [
-            { file: "miskal-en.fry", url: `${MISKAL_EN_BASE}/miskal-en.fry`, sha256: "", size: 5_854_208 },
-            { file: "miskal-en-lm.tlm", url: `${MISKAL_EN_BASE}/miskal-en-lm.tlm`, sha256: "", size: 1_881_486 },
-            { file: "spm-en-1024-v1.model", url: `${MISKAL_EN_BASE}/spm-en-1024-v1.model`, sha256: "", size: 15_934 }
-        ]
-    },
-    "kirinki-110m": {
-        id: "kirinki-110m",
-        name: "Kirinki-110M (Parakeet TDT INT8 — Native Rust ORT)",
-        description: "19.1× RT English dictation ONNX model (runs via FreeShow Smart native Rust module).",
-        runtime: "kirinki",
-        totalBytes: 193_135_865,
-        revision: "kirinki-110m-onnx-v1",
-        files: [
-            { file: "encoder.int8.onnx", url: `${KIRINKI_110M_ONNX_BASE}/encoder.int8.onnx`, sha256: "", size: 171_686_196 },
-            { file: "decoder.onnx", url: `${KIRINKI_110M_ONNX_BASE}/decoder.onnx`, sha256: "", size: 15_752_956 },
-            { file: "joint_decision.onnx", url: `${KIRINKI_110M_ONNX_BASE}/joint_decision.onnx`, sha256: "", size: 5_598_716 },
-            { file: "parakeet_vocab.json", url: `${KIRINKI_110M_ONNX_BASE}/parakeet_vocab.json`, sha256: "", size: 11_054 },
-            { file: "fb.bin", url: `${KIRINKI_110M_ONNX_BASE}/fb.bin`, sha256: "", size: 82_240 },
-            { file: "window.bin", url: `${KIRINKI_110M_ONNX_BASE}/window.bin`, sha256: "", size: 1_600 },
-            { file: "mel_frontend.npz", url: `${KIRINKI_110M_ONNX_BASE}/mel_frontend.npz`, sha256: "", size: 3_103 }
         ]
     },
     "sherpa-parakeet-v2-en": {

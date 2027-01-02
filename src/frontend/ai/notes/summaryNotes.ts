@@ -3,6 +3,7 @@ import { uid } from "uid"
 import { addAiActivityLog, ai, aiSttStatus, drawerTabsData, scriptures, summaryNote, type SummaryNoteDocument, type SummaryNoteVerseQuote } from "../../stores"
 import { newToast } from "../../utils/common"
 import { getLLMManager } from "../llm/llmManager"
+import { polishNoteTextWithBrain } from "../llm/brainAssistant"
 import { SERMON_NOTE_PROMPT, SERMON_NOTE_SCHEMA } from "../llm/prompts"
 import { aiRealtimeClient } from "../realtimeSocket"
 import { BibleCacheManager } from "../scripture/BibleCacheManager"
@@ -162,7 +163,34 @@ export async function generateSummaryNote(
         console.warn("[SummaryNotes] Falling back to local textbook formatter:", err)
     }
 
-    return applyNotesSectionCap(hydrateVerseQuotesSync(formatTranscriptAsTextbookNote(clean)))
+    // Fail-open texAi-style polish: if structured JSON note failed on a small local Brain,
+    // still polish the deterministic textbook paragraphs cleanly so Brain actively fixes grammar & ASR typos.
+    const fallbackDoc = formatTranscriptAsTextbookNote(clean)
+    if (fallbackDoc.sections.length > 0 && fallbackDoc.sections.length <= 4) {
+        let polishedAny = false
+        const polishedSections = await Promise.all(
+            fallbackDoc.sections.map(async (sec) => {
+                if (!sec.paragraphs.length) return sec
+                const joined = sec.paragraphs.join("\n\n")
+                const fixed = await polishNoteTextWithBrain(joined)
+                if (!fixed || fixed === joined) return sec
+                polishedAny = true
+                return {
+                    ...sec,
+                    paragraphs: fixed
+                        .split(/\n{2,}/)
+                        .map((p) => p.trim())
+                        .filter(Boolean)
+                }
+            })
+        )
+        if (polishedAny) {
+            const nextDoc: SummaryNoteDocument = { ...fallbackDoc, mode: "llm", sections: polishedSections }
+            return applyNotesSectionCap(await hydrateVerseQuotesAsync(nextDoc))
+        }
+    }
+
+    return applyNotesSectionCap(hydrateVerseQuotesSync(fallbackDoc))
 }
 
 export async function copyTextToClipboard(text: string, label = "Text"): Promise<void> {

@@ -199,13 +199,9 @@ export class SpeechToText {
 
         if (
             modelId.startsWith("tinyasr-") ||
-            modelId === "miskal-en" ||
-            modelId === "kirinki-110m" ||
             modelId === "peel-listen-1" ||
             modelId.startsWith("sherpa-") ||
             engine === "tinyasr" ||
-            engine === "miskal" ||
-            engine === "kirinki" ||
             engine === "sherpa"
         ) {
             return {

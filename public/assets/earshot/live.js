@@ -7,13 +7,13 @@
 import { SAMPLE_RATE } from "./features.js";
 const FRAME = 480; // 30 ms at 16 kHz
 const PREROLL_FRAMES = 18; // ~0.54 s kept before speech onset
-const END_SILENCE_FRAMES = 10; // ~0.30 s trailing silence snappily commits finished phrases
-const MIN_SPEECH_FRAMES = Math.ceil(0.15 / 0.03);
-const PARTIAL_EVERY = 0.42 * SAMPLE_RATE;
-const PARTIAL_DUTY = 0.35;
-const MAX_SEGMENT = 2.8 * SAMPLE_RATE;
-const MAX_LIVE_LAG_SAMPLES = 2.6 * SAMPLE_RATE;
-const SPLIT_SEARCH = [1.0 * SAMPLE_RATE, 0.25 * SAMPLE_RATE]; // look for a quiet split 1.0 s..0.25 s before the end
+const END_SILENCE_FRAMES = 22; // ~0.66 s trailing silence preserves sentence context for accurate Cohere 2 Nano AED decoding
+const MIN_SPEECH_FRAMES = Math.ceil(0.18 / 0.03);
+const PARTIAL_EVERY = 0.65 * SAMPLE_RATE;
+const PARTIAL_DUTY = 0.30;
+const MAX_SEGMENT = 10.0 * SAMPLE_RATE; // 10 s balanced window avoids mid-word chopping while keeping WebGPU snappy
+const MAX_LIVE_LAG_SAMPLES = 6.0 * SAMPLE_RATE;
+const SPLIT_SEARCH = [2.5 * SAMPLE_RATE, 0.6 * SAMPLE_RATE]; // quietest 100 ms split search 2.5 s..0.6 s before end
 const SCRIPTURE_CUE_HINT_RE =
     /\b(?:chapter|chap|ch\.?|verse|verses|ver|ves|vs|psalm|psalms|genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|ezra|nehemiah|esther|job|proverbs|ecclesiastes|song|isaiah|jeremiah|lamentations|ezekiel|daniel|hosea|joel|amos|obadiah|jonah|micah|nahum|habakkuk|zephaniah|haggai|zechariah|malachi|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|philemon|hebrews|james|peter|jude|revelation|continue|next|previous|go\s+back|back\s+up|keep\s+reading|read\s+on)\b|\d+\s*[:]\s*\d+/i;
 function hasScriptureOrNavCue(text) {
@@ -448,14 +448,8 @@ export class LiveSession {
             }
         }
         split = Math.floor(split / FRAME) * FRAME;
-        const canReuseSplitCache =
-            this.lastDecodedSeg &&
-            this.lastDecodedSeg.id === s.id &&
-            this.lastDecodedSeg.speech >= Math.floor(s.speech * 0.78) &&
-            this.lastDecodedSeg.result?.text
-                ? this.lastDecodedSeg.result
-                : null;
-        this.queue.push({ audio: audio.slice(0, split), start: s.start, partial: this.tentative, partialSeg: this.tentativeSeg, continuing: this.continuing, forced: true, cached: canReuseSplitCache });
+        // Always decode forced splits cleanly (never reuse an earlier partial that cuts off the last ~22% of words)
+        this.queue.push({ audio: audio.slice(0, split), start: s.start, partial: this.tentative, partialSeg: this.tentativeSeg, continuing: this.continuing, forced: true, cached: null });
         const restFrames = s.frames.slice(split / FRAME);
         this.seg = { frames: restFrames, start: s.start + split, speech: restFrames.length, silence: 0, lastPartialAt: 0, id: ++this.segId };
         this.tentative = "";
@@ -466,7 +460,7 @@ export class LiveSession {
         this.lastDecodedSeg = null;
     }
     buildContextAudio(audio, startSample) {
-        if (!this.contextTail.length || audio.length >= 2.2 * SAMPLE_RATE || this.queue.length > 0 || this.latencyMs > 320 || (this.ewmaRtf || 0) > 0.55) {
+        if (!this.contextTail.length || audio.length >= 6.0 * SAMPLE_RATE || this.queue.length > 0 || this.latencyMs > 900 || (this.ewmaRtf || 0) > 0.65) {
             return { audio, leftWordCount: 0, leftNorm: [] };
         }
         const lastEnd = this.contextTail[this.contextTail.length - 1].endSample;
@@ -500,10 +494,10 @@ export class LiveSession {
             for (;;) {
                 if (!this.running || this.stopping) break;
                 if (this.queue.length) {
-                    // Scripture-first live-head catch-up: shed older un-decoded commentary so GPU stays within ~1-2s of current speech.
+                    // Only shed backlog when >2 utterances AND >12s behind live speech (preserves every normal sentence)
                     let queuedSamples = this.queue.reduce((a, q) => a + q.audio.length, 0);
                     let skippedGap = false;
-                    while (this.queue.length > 1) {
+                    while (this.queue.length > 2 && queuedSamples > 12 * SAMPLE_RATE) {
                         const stale = this.queue.shift();
                         queuedSamples -= stale.audio.length;
                         if (stale.partial && hasScriptureOrNavCue(stale.partial)) {
@@ -518,10 +512,6 @@ export class LiveSession {
                         this.emit();
                     }
                     const nextSeg = this.queue[0];
-                    // If under sustained load on a forced split whose partial already streamed >1 word without timestamps, skip redundant 2x decode.
-                    if (!nextSeg.cached && nextSeg.forced && !this.timestamps && (this.ewmaRtf || 0) > 0.78 && nextSeg.partial && nextSeg.partial.trim().split(/\s+/).length >= 2) {
-                        nextSeg.cached = { text: nextSeg.partial, words: undefined };
-                    }
                     try {
                         await this.commit(nextSeg);
                     } finally {
@@ -529,7 +519,7 @@ export class LiveSession {
                     }
                     if (!this.running || this.paused || this.stopping) break;
                 }
-                else if (this.seg && (this.ewmaRtf || 0) <= 0.45 && this.seg.speech >= MIN_SPEECH_FRAMES && this.segLength() - this.seg.lastPartialAt >= PARTIAL_EVERY &&
+                else if (this.seg && (this.ewmaRtf || 0) <= 0.60 && this.seg.speech >= MIN_SPEECH_FRAMES && this.segLength() - this.seg.lastPartialAt >= PARTIAL_EVERY &&
                     performance.now() >= (this.nextPartialAt || 0)) {
                     const s = this.seg;
                     s.lastPartialAt = this.segLength();

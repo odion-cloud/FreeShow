@@ -1,6 +1,7 @@
 import { get, writable } from "svelte/store"
 import { MicVAD } from "@ricky0123/vad-web"
 import { AudioHealthTracker } from "../../../electron/ai/stt/audioPipeline"
+import { filterForeignHallucinations } from "../../../electron/ai/stt/sttHelper"
 import type { AudioHealthMetrics, SttEngineOptions, SttModelVariant } from "../../../types/ai/AiSettings"
 import { Main } from "../../../types/IPC/Main"
 import { requestMain, sendMain } from "../../IPC/main"
@@ -17,14 +18,14 @@ export const audioLevelStore = writable<number>(0.0)
 
 const TSTT_VARIANTS = new Set<string>(["cohere-nano-q4"])
 const TINYASR_VARIANTS = new Set<string>(["tinyasr-en"])
-const MISKAL_VARIANTS = new Set<string>(["miskal-en"])
-const KIRINKI_VARIANTS = new Set<string>(["kirinki-110m"])
 const SHERPA_VARIANTS = new Set<string>(["peel-listen-1", "sherpa-parakeet-v2-en"])
 const EARSHOT_VARIANTS = new Set<string>(["earshot-nano-q4"])
 const CLOUD_VARIANTS = new Set<string>(["speechmatics-realtime", "assemblyai-v3", "elevenlabs-scribe-live", "deepgram-nova-3", "groq-whisper-turbo", "openai-transcribe"])
 
 // Graceful migration map for users whose saved settings.json still points to a pruned model
 const PRUNED_VARIANT_FALLBACK: Record<string, SttModelVariant> = {
+    "miskal-en": "tinyasr-en",
+    "kirinki-110m": "peel-listen-1",
     "earshot-large-q4": "earshot-nano-q4",
     "cohere-nano-q8": "cohere-nano-q4",
     "tstt-accurate": "peel-listen-1",
@@ -54,8 +55,6 @@ export function resolveSttVariant(): SttModelVariant {
         raw &&
         (SHERPA_VARIANTS.has(raw) ||
             TINYASR_VARIANTS.has(raw) ||
-            MISKAL_VARIANTS.has(raw) ||
-            KIRINKI_VARIANTS.has(raw) ||
             CLOUD_VARIANTS.has(raw) ||
             EARSHOT_VARIANTS.has(raw) ||
             TSTT_VARIANTS.has(raw))
@@ -75,8 +74,6 @@ export function isEarshotVariant(variant: string = resolveSttVariant()): boolean
 export function resolveSttEngine(): string {
     const variant = resolveSttVariant()
     if (TINYASR_VARIANTS.has(variant)) return "tinyasr"
-    if (MISKAL_VARIANTS.has(variant)) return "miskal"
-    if (KIRINKI_VARIANTS.has(variant)) return "kirinki"
     if (SHERPA_VARIANTS.has(variant)) return "sherpa"
     if (variant === "speechmatics-realtime") return "speechmatics"
     if (variant === "assemblyai-v3") return "assemblyai"
@@ -238,12 +235,12 @@ export class SpeechToText {
 
         await this.stopEarshotSession()
 
-        // Start STT engine FIRST before opening mic so zero stale/pre-start audio buffers accumulate during warmup!
+        // Start STT engine FIRST without opening mic yet — avoids double getUserMedia/AudioContext teardown!
         aiSttStatus.set({ state: "starting", message: `Loading ${variant} engine...` })
         this.ipcPcmQueue = []
         this.ipcPcmBytes = 0
         this.vadPreRollQueue = []
-        const started = await this.restartEngine(operationId)
+        const started = await this.restartEngine(operationId, true)
         if (operationId !== this.sessionToken) {
             this.stopCapture()
             return { ok: false, aborted: true }
@@ -407,6 +404,8 @@ export class SpeechToText {
 
             const rawLang = (options.language || "en").trim().toLowerCase()
             const lang = !rawLang || rawLang === "auto" ? (options.strictEnglishGuard !== false ? "en" : null) : rawLang.split(/[-_]/)[0] || "en"
+            const guardLang = lang || "en"
+            const strictGuard = options.strictEnglishGuard !== false
             const mode = options.transcriptStyle === "verbatim" ? "verbatim" : "clean"
             const worshipGate = options.worshipGate !== false
 
@@ -422,7 +421,10 @@ export class SpeechToText {
                 maxFinals: 30,
                 onFinal: (seg: any) => {
                     if (this.isPaused || operationId !== this.sessionToken || this.earshotSession !== session) return
-                    const text = String(seg?.text || "").trim()
+                    const rawText = String(seg?.text || "").trim()
+                    if (!rawText) return
+                    const durMs = Math.max(0, Math.round(((seg.end || 0) - (seg.start || 0)) * 1000))
+                    const text = filterForeignHallucinations(rawText, guardLang, strictGuard, { durationMs: durMs })
                     if (!text) return
                     const music = (worshipGate && isMusicLabel(text)) || get(aiScene) === "worship"
                     Transcript.push({
@@ -431,7 +433,7 @@ export class SpeechToText {
                         endMs: Math.round((seg.end || 0) * 1000),
                         utteranceEnd: true,
                         music,
-                        language: lang || "en"
+                        language: guardLang
                     })
                 },
                 onLevel: (level: number) => this.emitAudioLevel(Math.min(1, level * 4.5)),
@@ -458,11 +460,12 @@ export class SpeechToText {
                     }
                     if (this.isPaused || operationId !== this.sessionToken || this.earshotSession !== session) return
 
-                    const cleanTentative = String(tentative || "").trim()
+                    const rawTentative = String(tentative || "").trim()
+                    const cleanTentative = rawTentative ? filterForeignHallucinations(rawTentative, guardLang, strictGuard, { isInterim: true }) : ""
                     if (cleanTentative !== lastTentative) {
                         lastTentative = cleanTentative
                         if (!(worshipGate && (isMusicLabel(cleanTentative) || get(aiScene) === "worship"))) {
-                            Transcript.push({ text: cleanTentative, interim: true, lockedPrefix: lockedPrefix || undefined, language: lang || "en" })
+                            Transcript.push({ text: cleanTentative, interim: true, lockedPrefix: lockedPrefix || undefined, language: guardLang })
                         }
                     }
                 }
@@ -505,7 +508,7 @@ export class SpeechToText {
         }
     }
 
-    static async restartEngine(operationId?: number): Promise<{ ok: boolean; error?: string; aborted?: boolean }> {
+    static async restartEngine(operationId?: number, skipCapture = false): Promise<{ ok: boolean; error?: string; aborted?: boolean }> {
         const token = operationId ?? ++this.sessionToken
         this.isPaused = false
         this.vadPreRollQueue = []
@@ -529,7 +532,7 @@ export class SpeechToText {
             this.earshotSpeech = null
             this.earshotLoadedVariant = ""
         }
-        if (!this.ac) {
+        if (!skipCapture && !this.ac) {
             const cap = await this.restartCapture(token)
             if (!cap.ok) return cap
         }

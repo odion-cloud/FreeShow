@@ -163,22 +163,30 @@ describe("filterForeignHallucinations", () => {
         expect(filterForeignHallucinations("Gracias por ver este video", "en", true)).toBe("")
     })
 
-    it("preserves real English sermon speech and allows non-English when configured", () => {
+    it("preserves real English sermon speech, blocks multilingual drift across EU/non-Latin languages, and allows configured languages", () => {
         expect(filterForeignHallucinations("Open your Bibles to Exodus chapter 3 verse 4.", "en", true)).toBe(
             "Open your Bibles to Exodus chapter 3 verse 4."
         )
         expect(filterForeignHallucinations("Gracias por venir a la iglesia hoy", "es", true)).toBe(
             "Gracias por venir a la iglesia hoy"
         )
+        // Foreign Latin-script drift blocked in English mode (even longer sentences)
+        expect(filterForeignHallucinations("Merci beaucoup pour votre présence aujourd'hui dans l'église avec nous.", "en", true)).toBe("")
+        expect(filterForeignHallucinations("Vielen Dank und herzlich willkommen heute in unserer Kirche.", "en", true)).toBe("")
+        expect(filterForeignHallucinations("Grazie mille per questo messaggio oggi Signore.", "en", true)).toBe("")
+        expect(filterForeignHallucinations("Dziękuję bardzo za dzisiejsze słowo Boże.", "en", true)).toBe("")
+        // Non-Latin scripts blocked when a Latin language (Spanish/French) is explicitly selected
+        expect(filterForeignHallucinations("مرحبا بكم في الكنيسة", "es", true)).toBe("")
+        expect(filterForeignHallucinations("Привет всем друзьям", "fr", true)).toBe("")
     })
 })
 
 describe("sherpa hotwords & model registry", () => {
-    it("registers the curated < 1 GB model list including Peel, TinyASR, Kirinki, and Minko", () => {
+    it("registers the curated < 1 GB model list excluding removed Miskal and Kirinki", () => {
         expect(STT_MODEL_REGISTRY["peel-listen-1"]?.runtime).toBe("sherpa")
         expect(STT_MODEL_REGISTRY["tinyasr-en"]?.runtime).toBe("tinyasr")
-        expect(STT_MODEL_REGISTRY["miskal-en"]?.runtime).toBe("miskal")
-        expect(STT_MODEL_REGISTRY["kirinki-110m"]?.runtime).toBe("kirinki")
+        expect(STT_MODEL_REGISTRY["miskal-en"]).toBeUndefined()
+        expect(STT_MODEL_REGISTRY["kirinki-110m"]).toBeUndefined()
         expect(STT_MODEL_REGISTRY["sherpa-parakeet-v2-en"]?.runtime).toBe("sherpa")
         expect(STT_MODEL_REGISTRY["sherpa-parakeet-v2-en"]?.archiveUrl).toContain("parakeet-tdt-0.6b-v2-int8")
         expect(STT_MODEL_REGISTRY["cohere-nano-q4"]?.runtime).toBe("tstt")

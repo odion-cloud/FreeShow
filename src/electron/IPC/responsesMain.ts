@@ -374,7 +374,7 @@ export const mainResponses: MainResponses = {
     [Main.AI_MODULE_CHECK_UPDATE]: () => SmartModuleManager.checkForUpdate(),
     [Main.AI_MODULE_INSTALL]: () => SmartModuleManager.installOrUpdate(),
     [Main.AI_MODULE_UNINSTALL]: (data) => SmartModuleManager.uninstall(Boolean(data?.deleteModels)),
-    [Main.AI_MODULE_START]: () => SmartModuleManager.start(),
+    [Main.AI_MODULE_START]: () => SmartModuleManager.start(true),
     [Main.AI_MODULE_STOP]: () => SmartModuleManager.stop(),
     [Main.AI_MODULE_OPEN_UI]: () => SmartModuleManager.openUi()
 }

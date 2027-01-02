@@ -251,14 +251,17 @@ export function normalizeQuietAudio(samples: Float32Array, targetRms = 0.05, min
     return out
 }
 
-const NON_LATIN_SCRIPT_RE = /[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
-const PHANTOM_HALLUCINATION_RE = /^(?:thank(?:s|\s+you)\s+(?:very\s+much\s+)?for\s+watching[.!,\s]*|please\s+subscribe[.!,\s]*|subscribe\s+to\s+(?:the|my|our)\s+channel[.!,\s]*|amara\.org[.!,\s]*|sous-titres(?:\s+r[ée]alis[ée]s)?.*|subtitles\s+by.*|gracias\s+por\s+ver.*|muito\s+obrigado(?:\s+por\s+assistir)?[.!,\s]*|obrigad[oa]\s+por\s+assistir[.!,\s]*|merci\s+d'avoir\s+regard[ée].*|the\s+end[.!,\s]*|you[.!,\s]*|bye[.!,\s]*)$/i
+const NON_LATIN_SCRIPT_RE = /[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
+const LATIN_LANGUAGES = new Set(["en", "es", "fr", "de", "pt", "it", "nl", "pl"])
+const PHANTOM_HALLUCINATION_RE = /^(?:thank(?:s|\s+you)\s+(?:very\s+much\s+)?for\s+watching[.!,\s]*|please\s+subscribe[.!,\s]*|subscribe\s+to\s+(?:the|my|our)\s+channel[.!,\s]*|amara\.org[.!,\s]*|sous-titres(?:\s+r[ée]alis[ée]s)?.*|subtitles\s+by.*|gracias\s+por\s+ver.*|muito\s+obrigado(?:\s+por\s+assistir)?[.!,\s]*|obrigad[oa]\s+por\s+assistir[.!,\s]*|merci\s+d'avoir\s+regard[ée].*|vielen\s+dank\s+f[üu]rs\s+zuschauen.*|grazie\s+per\s+aver\s+guardato.*|the\s+end[.!,\s]*|you[.!,\s]*|bye[.!,\s]*)$/i
 const SILENCE_ONLY_PHANTOM_RE = /^(?:thank(?:s|\s+you)(?:\s+(?:so|very)\s+much)?|you(?:'re|\s+are)\s+welcome|goodbye|good\s*bye|bye(?:\s+bye)?|see\s+you(?:\s+next\s+time)?|okay|ok|alright|uh\s*huh|mm+|mm-hmm|mhm+|hmm+|hym+|hymn|hm+|um+|uh+|ah+|oh+|huh|you)[.!,\s]*$/i
-const SPANISH_PORTUGUESE_FUNCTION_RE = /\b(?:porque|entonces|gracias|obrigado|obrigada|você|vous|nous|merci|bonjour|buenos|buenas|señor|seigneur|iglesia|igreja|palabras|capítulo|versículo)\b/i
+// Distinctive non-English function words across Cohere 2 Nano's 14 languages (Spanish, Portuguese, French, German, Italian, Dutch, Polish)
+const FOREIGN_LATIN_WORD_RE = /\b(?:porque|entonces|gracias|obrigado|obrigada|voc[êe]|est[áa]n|tambi[ée]n|nosotros|ustedes|buenos|buenas|se[ñn]or|seigneur|iglesia|igreja|palabras|cap[íi]tulo|vers[íi]culo|vous|nous|merci|bonjour|bonsoir|avec|dans|pour|mais|tr[èe]s|c['’]est|qu['’]il|nicht|und|oder|aber|auch|sehr|danke|bitte|immer|wieder|schon|durch|heute|kirche|gottes|perch[ée]|anche|questo|questa|sono|siamo|grazie|buongiorno|signore|chiesa|waarom|omdat|maar|voor|niet|dank|goed|vandaag|dziękuję|proszę|bardzo|jestem|kt[óo]ry|kt[óo]ra|wszystko|b[óo]g)\b/gi
+const FOREIGN_DIACRITIC_RE = /[çñßłąęśźżüöäãõêîôûàèìòùáéíóú¿¡]/gi
 
 /**
- * Prevents multilingual Cohere/Whisper decoders from emitting foreign-language drift or
- * YouTube/broadcast phantom silence hallucinations when strict English mode is active.
+ * Prevents multilingual Cohere/Earshot/Whisper decoders from emitting foreign-language drift or
+ * YouTube/broadcast phantom silence hallucinations when a specific language is selected.
  * Drops standalone courtesy/filler phantom tokens ("Thank you.", "hmm", "hym") when:
  * - partial/interim (prevents ghost flash before real speech)
  * - VAD silent > 500ms
@@ -281,15 +284,27 @@ export function filterForeignHallucinations(
         return ""
     }
 
-    const isEnglish = !language || language === "en" || language.startsWith("en-") || language.startsWith("en_")
-    if (!isEnglish || !strictEnglish) return clean
+    const baseLang = (language || "en").trim().toLowerCase().split(/[-_]/)[0] || "en"
+    if (baseLang === "auto") return clean
 
-    // Reject lines containing non-Latin scripts (Cyrillic, Arabic, Devanagari, CJK, Hangul)
-    if (NON_LATIN_SCRIPT_RE.test(clean)) return ""
+    // For ANY selected Latin language (en, es, fr, de, pt, it, nl, pl), block non-Latin script hallucinations immediately
+    if (LATIN_LANGUAGES.has(baseLang) && NON_LATIN_SCRIPT_RE.test(clean)) {
+        return ""
+    }
 
-    // Drop pure short foreign function sentences when no Latin/English anchor words exist
+    if (baseLang !== "en" || !strictEnglish) return clean
+
+    // Block foreign Latin-script drift when English is locked:
+    // - >= 2 distinctive foreign function words in any length sentence
+    // - >= 1 distinctive foreign function word in short <= 6-word segments
+    // - >= 2 non-English diacritic characters (ñ, ç, ß, ü, ł, ą, etc.)
     const words = clean.split(/\s+/).filter(Boolean)
-    if (words.length <= 6 && SPANISH_PORTUGUESE_FUNCTION_RE.test(clean)) {
+    const foreignHits = clean.match(FOREIGN_LATIN_WORD_RE)?.length || 0
+    if (foreignHits >= 2 || (words.length <= 6 && foreignHits >= 1)) {
+        return ""
+    }
+    const diacritics = clean.match(FOREIGN_DIACRITIC_RE)?.length || 0
+    if (diacritics >= 2 && (words.length <= 8 || diacritics / Math.max(1, words.length) >= 0.25)) {
         return ""
     }
 
