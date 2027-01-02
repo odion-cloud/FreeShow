@@ -12,7 +12,8 @@ import { installStreamLinks } from "./streamLink"
 
 // wait to log messages until after intial load is done
 let appLoaded = false
-const LOG_MESSAGES: boolean = process.env.NODE_ENV === "development"
+// Opt-in IPC console logging (set FS_IPC_LOG=1); logging every IPC object in dev mode pins MBs in DevTools console
+const LOG_MESSAGES: boolean = process.env.FS_IPC_LOG === "1"
 const filteredChannelsData: string[] = [
     "PLAYING_VIDEO_STATE",
     "VISUALIZER_DATA",

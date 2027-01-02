@@ -660,6 +660,7 @@ export class SpeechToText {
         void this.stopEarshotSession()
         sendMain(Main.AI_LISTEN_STOP)
         this.stopCapture()
+        window.api?.clearMemoryCache?.()
         vadState.set("listening")
         aiScene.set("speech")
         aiSttStatus.set({ state: "stopped" })
@@ -829,10 +830,10 @@ export class SpeechToText {
 
             const headNode: AudioNode = mixerGain
 
-            // Initialize @ricky0123/vad-web Silero v5 on clean audio destination (zero duplicate mic capture!)
-            const vadDest = ac.createMediaStreamDestination()
-            this.vadDestNode = vadDest
-            headNode.connect(vadDest)
+            const activeVariant = resolveSttVariant()
+            // Every local engine (TinyASR, Peel, Parakeet, Cohere) already runs its own native Rust/worker VAD/segmenter.
+            // Skip loading ONNX Runtime Web WASM (MicVAD) and MediaStreamAudioDestinationNode inside Electron Renderer to save RAM & CPU!
+            const hasNativeWorkerVad = !CLOUD_VARIANTS.has(activeVariant)
 
             const vadSens = Math.min(0.45, sttCfg.vadSensitivity ?? 0.36)
             this.sileroSpeechActive = false
@@ -840,18 +841,16 @@ export class SpeechToText {
             this.lastVadSpeechAt = 0
             SttTelemetry.recordVadState(false, false)
 
-            // Pre-create zero-gain terminator early so Silero Worklet is pulled by destination cleanly
+            // Pre-create zero-gain terminator early so AudioWorklet is pulled by destination cleanly
             const silentGain = ac.createGain()
             silentGain.gain.value = 0
             silentGain.connect(ac.destination)
             this.silentGainNode = silentGain
 
-            const activeVariant = resolveSttVariant()
-            // Every local engine (TinyASR, Spark, Peel, Parakeet, Cohere) already runs its own native Rust/worker VAD/segmenter.
-            // Skip loading ONNX Runtime Web WASM (MicVAD) inside Electron Renderer for local engines to save 250–600 MB RAM & CPU!
-            const hasNativeWorkerVad = !CLOUD_VARIANTS.has(activeVariant)
-
             if (!hasNativeWorkerVad) {
+                const vadDest = ac.createMediaStreamDestination()
+                this.vadDestNode = vadDest
+                headNode.connect(vadDest)
                 try {
                     const vadBase = new URL("./assets/stt-runtime/vad/", window.location.href).href
                     const ortBase = new URL("./assets/stt-runtime/ort/", window.location.href).href

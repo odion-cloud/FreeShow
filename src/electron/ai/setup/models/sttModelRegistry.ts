@@ -50,14 +50,14 @@ export const STT_MODEL_REGISTRY: Record<string, SttModelDefinition> = {
     },
     "tinyasr-en": {
         id: "tinyasr-en",
-        name: "Telegram TinyASR INT4 (Ultra-Light ~80 MB RAM)",
-        description: "35 MB INT4 Rust SIMD streaming recognizer by Telegram (low RAM, built-in Silero VAD).",
+        name: "Telegram TinyASR EN v11 (34 MB — ~25% More Accurate)",
+        description: "New 33.7 MiB dedicated English INT4 Rust SIMD model by Telegram (-25% to -30% fewer errors, built-in punctuation/casing + Silero VAD).",
         runtime: "tinyasr",
-        totalBytes: 38_000_000,
-        revision: "tinyasr-en-ru-uk-v1",
+        totalBytes: 36_500_000,
+        revision: "tinyasr-en-v11",
         files: [
             { file: "silero_vad.onnx.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz", sha256: "" },
-            { file: "en-ru-uk.tzf.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz", sha256: "" }
+            { file: "en.tzf.gz", url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en.tzf.gz", sha256: "" }
         ]
     },
     "sherpa-parakeet-v2-en": {

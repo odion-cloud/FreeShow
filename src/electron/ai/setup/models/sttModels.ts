@@ -793,6 +793,8 @@ export class SttModelSetupManager {
 
         if (def.runtime === "tinyasr") {
             const hasModel =
+                (fs.existsSync(path.join(modelDir, "en.tzf")) && fs.statSync(path.join(modelDir, "en.tzf")).size > 1_000_000) ||
+                (fs.existsSync(path.join(modelDir, "en.tzf.gz")) && fs.statSync(path.join(modelDir, "en.tzf.gz")).size > 1_000_000) ||
                 (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf.gz")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf.gz")).size > 1_000_000) ||
                 (fs.existsSync(path.join(modelDir, "en-ru-uk.tzf")) && fs.statSync(path.join(modelDir, "en-ru-uk.tzf")).size > 1_000_000)
             const hasVad =

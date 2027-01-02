@@ -3,7 +3,7 @@ import { get } from "svelte/store"
 import { Main } from "../../../types/IPC/Main"
 import { requestMain } from "../../IPC/main"
 import { loadJsonBible } from "../../components/drawer/bible/scripture"
-import { scriptures } from "../../stores"
+import { scriptures, smartModuleState } from "../../stores"
 import { normalizeBookName } from "./referenceDictionary"
 import { BibleSearchDetector, matchUpcomingVerseFromCache } from "./BibleSearchDetector"
 import { CHAPTER_PATTERN, ORDINAL_PREFIX_PATTERN, VERSE_PATTERN } from "./referenceDictionary"
@@ -76,6 +76,12 @@ export class BibleCacheManager {
 
     private static syncFtsIndexInBackground(bibleId: string, bible: Bible) {
         if (this.ftsIndexedIds.has(bibleId) || typeof window === "undefined") return
+        // When the native Rust FreeShow Smart module is installed, Rust indexes the .fsb Bible directly on disk
+        // (avoids cloning 31,102 verse objects over Electron IPC into Node.js SQLite and spiking RAM!)
+        if (get(smartModuleState)?.installed) {
+            this.ftsIndexedIds.add(bibleId)
+            return
+        }
         this.ftsIndexedIds.add(bibleId)
         try {
             const verses: Array<{ bookNum: number; bookName: string; chapter: number; verse: number; text: string }> = []

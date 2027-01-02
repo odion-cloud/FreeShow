@@ -39,13 +39,13 @@
         },
         {
             id: "tinyasr-en",
-            title: "Telegram TinyASR INT4 (Ultra-Light ~80 MB RAM)",
-            subtitle: "35 MB Rust SIMD streaming engine (~80 MB RAM) with built-in Silero VAD & beam-2 accuracy.",
-            sizeLabel: "38 MB",
+            title: "Telegram TinyASR EN v11 (34 MB — ~25% More Accurate)",
+            subtitle: "Dedicated English INT4 Rust SIMD engine (~80 MB RAM) · AVX2/AVX-512 · built-in punctuation/casing + Silero VAD.",
+            sizeLabel: "34 MB",
             group: "stt",
             variant: "tinyasr-en",
             engineName: "tinyasr",
-            tierRank: 2
+            tierRank: 1
         },
         {
             id: "sherpa-parakeet-v2-en",

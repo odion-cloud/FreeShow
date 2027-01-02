@@ -304,8 +304,8 @@ export async function loadWindowContent(window: BrowserWindow, type: null | "out
 
     if (isProd) window.loadFile("public/index.html").catch(loadingFailed)
     else {
-        // load development environment (set FS_NO_DEVTOOLS=1 to save ~200 MB RAM while profiling)
-        if (mainOutput && process.env.FS_NO_DEVTOOLS !== "1") openDevTools(window)
+        // Keep DevTools closed by default (saves ~250–470 MB RAM); set FS_DEVTOOLS=1 or press Ctrl+Shift+I when needed
+        if (mainOutput && process.env.FS_DEVTOOLS === "1") openDevTools(window)
         window.loadURL("http://localhost:3000").catch(loadingFailed)
     }
 
