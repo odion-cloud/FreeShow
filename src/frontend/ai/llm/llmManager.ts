@@ -92,7 +92,25 @@ export class LLMManager {
                 return null
             }
 
-            return JSON.parse(response.text) as T
+            const rawText = String(response.text || "").trim()
+            if (!options.jsonSchema) {
+                return rawText as unknown as T
+            }
+
+            const cleaned = rawText
+                .replace(/^```(?:json)?\s*/i, "")
+                .replace(/\s*```$/i, "")
+                .trim()
+            try {
+                return JSON.parse(cleaned) as T
+            } catch {
+                const start = cleaned.indexOf("{")
+                const end = cleaned.lastIndexOf("}")
+                if (start !== -1 && end > start) {
+                    return JSON.parse(cleaned.slice(start, end + 1)) as T
+                }
+                throw new Error("Invalid JSON returned by LLM")
+            }
         } catch (error: any) {
             console.error("LLM request failed:", error?.message || error)
             return null

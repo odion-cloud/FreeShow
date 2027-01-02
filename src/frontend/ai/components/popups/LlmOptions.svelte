@@ -25,6 +25,7 @@
 
     const providerOptions = [
         { value: "none", label: translateText("main.none") },
+        { value: "kilo", label: "Kilo Free Gateway (No Key · 0 MB Local RAM)" },
         { value: "local_llama", label: "Local - Tiny Brain (Built-in GGUF)" },
         { value: "openai_compat", label: "Local - Atomic Chat / OpenAI-Compatible" },
         { value: "ollama", label: "Local - Ollama" },
@@ -153,7 +154,7 @@
     }
 
     async function saveKey() {
-        if (!keyInput || provider === "none" || provider === "ollama" || provider === "local_llama" || provider === "openai_compat") return
+        if (!keyInput || provider === "none" || provider === "kilo" || provider === "ollama" || provider === "local_llama" || provider === "openai_compat") return
 
         const isValid = await requestMain(Main.AI_SET_KEY, { providerId: provider, key: keyInput })
         if (!isValid) {
@@ -172,6 +173,10 @@
 
 {#if provider === "none"}
     <!-- explicitly no LLM - detection runs on speech-to-text alone -->
+{:else if provider === "kilo"}
+    <div class="providerHint">
+        Free cloud AI via Kilo Gateway — no API key or credits required, uses 0 MB local RAM for rich sermon notes & scripture repair.
+    </div>
 {:else if provider === "local_llama"}
     <!-- runs offline inside llama-server using GGUF models downloaded in Settings -> Smart -> Models -->
 {:else if provider === "openai_compat"}
@@ -193,7 +198,7 @@
         {/if}
     </div>
 
-    {#if provider === "local_llama" || provider === "openai_compat" || provider === "ollama"}
+    {#if provider === "kilo" || provider === "local_llama" || provider === "openai_compat" || provider === "ollama"}
         <div class="testBrainRow">
             <MaterialButton variant="outlined" disabled={testState === "testing" || !selectedModel} on:click={testBrainConnection}>
                 {testState === "testing" ? "Testing..." : "Test Brain"}
@@ -233,5 +238,13 @@
     .testBrainStatus.err {
         color: #ff7b72;
         opacity: 1;
+    }
+    .providerHint {
+        font-size: 0.8em;
+        opacity: 0.78;
+        padding: 6px 10px;
+        margin: 6px 0;
+        background: var(--primary-darkest);
+        border-left: 2px solid var(--secondary);
     }
 </style>

@@ -6,11 +6,14 @@ import type { ConfidenceLevels } from "../../../types/ai/AiSettings"
 import { requestMain } from "../../IPC/main"
 import { startScripture } from "../../components/actions/apiHelper"
 import { keysToID } from "../../components/helpers/array"
+import { getMediaStyle } from "../../components/helpers/media"
 import { getFirstActiveOutput, setOutput } from "../../components/helpers/output"
 import { OutputHelper } from "../../components/helpers/OutputHelper"
 import { clearSlide } from "../../components/output/clear"
 import { setActiveScripture } from "../../converters/bible"
-import { addAiActivityLog, ai, aiCanRevertAutoPlay, aiLastProjectedRef, aiScene, aiSmartAction, aiSuggestions, drawerTabsData, outputs, scriptures, sttTranscript } from "../../stores"
+import { addAiActivityLog, ai, aiCanRevertAutoPlay, aiLastProjectedRef, aiScene, aiSmartAction, aiSuggestions, drawerTabsData, media, outputs, scriptures, scriptureSettings, sttTranscript, styles, templates } from "../../stores"
+import { TemplateHelper } from "../../utils/templates"
+import { tryBrainScriptureRepair } from "../llm/brainAssistant"
 import { getLLMManager } from "../llm/llmManager"
 import { POINT_POLISHER_PROMPT, POINT_POLISHER_SCHEMA } from "../llm/prompts"
 import { POINT_BANTER_RE, polishSermonPointEntries, repairSermonAsrText } from "../notes/noteFormatter"
@@ -323,9 +326,33 @@ export class AiManager {
                 if (stringMatch) {
                     this.newMatch(stringMatch)
                     this.lastMatch = Date.now()
-                } else if (get(ai)?.realtimeLlmDetection === true && (!this.lastMatch || Date.now() - this.lastMatch >= this.MAX_LLM_REQUEST_AFTER_MATCH)) {
+                } else {
+                    const aiCfg = get(ai)
                     const llmManager = getLLMManager()
-                    if (llmManager) {
+                    const isLocalBrain = (aiCfg?.llm?.provider || "none") === "local_llama"
+                    const allowAsyncBrain = Boolean(llmManager) && (!isLocalBrain || aiCfg?.realtimeLlmDetection === true)
+                    const allowRepair = aiCfg?.brainScriptureRepair !== false && allowAsyncBrain
+
+                    if (allowRepair && (!this.lastMatch || Date.now() - this.lastMatch >= 3000)) {
+                        const activeCtx = this.getActiveScriptureContext() || AiManager.liveContent || null
+                        const latestSnippet = current.chunkWithOverlap.slice(-260)
+                        void tryBrainScriptureRepair(latestSnippet, activeCtx).then((repaired) => {
+                            if (!repaired?.reference) return
+                            const targetBible = this.resolveActiveBible()
+                            if (!targetBible) return
+                            if (!targetBible.isApi) {
+                                const verified = BibleCacheManager.getVerseText(targetBible.activeBibleId, repaired.reference)
+                                if (!verified) return
+                            }
+                            this.newMatch({
+                                type: "scripture",
+                                content: repaired.reference,
+                                confidence: repaired.confidence,
+                                scriptureTranslation: targetBible.selectedBibleId
+                            })
+                            this.lastMatch = Date.now()
+                        })
+                    } else if (aiCfg?.realtimeLlmDetection === true && llmManager && (!this.lastMatch || Date.now() - this.lastMatch >= this.MAX_LLM_REQUEST_AFTER_MATCH)) {
                         const llmMatch = await llmManager.detectMatch({ ...current, currentlyOutputted: AiManager.liveContent || "" })
                         if (llmMatch) {
                             this.newMatch(llmMatch)
@@ -730,7 +757,7 @@ export class AiManager {
             aiCanRevertAutoPlay.set(true)
             aiLastProjectedRef.set(match.content)
 
-            this.presentSermonPoint(match.content)
+            this.presentSermonPoint(match.content, undefined)
             this.outputUpdate(match.content)
             addAiActivityLog("info", "brain", `Presented point: ${match.content.slice(0, 72)}`)
             aiRealtimeClient.publish("ai_projection", { type: match.type, content: match.content })
@@ -783,7 +810,7 @@ export class AiManager {
             timestamp: now + idx,
             confidence: 95,
             scriptures: item.scriptures,
-            trigger: () => this.presentSermonPoint(item.polishedText)
+            trigger: () => this.presentSermonPoint(item.polishedText, item.scriptures)
         }))
 
         aiSuggestions.update((list) => [...newSuggestions.reverse(), ...list].slice(0, this.SUGGESTION_LIMIT))
@@ -906,7 +933,7 @@ export class AiManager {
                 timestamp: now + i,
                 confidence: 92,
                 scriptures: scriptures.length ? scriptures : undefined,
-                trigger: () => this.presentSermonPoint(text)
+                trigger: () => this.presentSermonPoint(text, scriptures.length ? scriptures : undefined)
             })
         }
 
@@ -930,9 +957,78 @@ export class AiManager {
         return fresh.length
     }
 
-    static presentSermonPoint(text: string) {
+    static resolvePointTemplateId(): string {
+        const aiCfg = get(ai)
+        const raw = aiCfg?.pointTemplateId || ""
+        if (!raw) return ""
+        if (raw === "__same_as_scripture__") {
+            const scId = aiCfg?.scriptureTemplateId || get(scriptureSettings)?.template || "scripture"
+            return get(templates)[scId] ? scId : ""
+        }
+        return get(templates)[raw] ? raw : ""
+    }
+
+    static presentSermonPoint(text: string, pointScriptures?: string[]) {
         const clean = (text || "").trim()
         if (!clean) return
+
+        const templateId = this.resolvePointTemplateId()
+        if (templateId) {
+            const _template = new TemplateHelper(templateId)
+            const items = _template.createSlides(1, true)[0] || []
+            const refLabel = (pointScriptures || []).filter(Boolean).join(" • ")
+
+            const textItems = items.filter((item) => Array.isArray(item.lines) && item.lines.length > 0)
+            let bodyItem = textItems.find((item) =>
+                item.lines!.some((l) => l.text?.some((t) => /\{scripture_text/i.test(t.value || "")))
+            )
+            const refItem = textItems.find(
+                (item) =>
+                    item !== bodyItem &&
+                    item.lines!.some((l) => l.text?.some((t) => /\{scripture_(?:reference|book|chapter|verses|version)/i.test(t.value || "")))
+            )
+            if (!bodyItem) {
+                bodyItem = textItems.find((item) => item !== refItem) || textItems[0]
+            }
+
+            if (bodyItem?.lines?.length) {
+                const sampleLine = bodyItem.lines[0]
+                const sampleSpanStyle = sampleLine?.text?.[0]?.style || "font-size: 64px; font-weight: 700; color: #ffffff;"
+                const align = sampleLine?.align || "text-align: center;"
+                bodyItem.lines = [{ align, text: [{ value: clean, style: sampleSpanStyle }] }]
+
+                // Strip any remaining unreplaced dynamic tokens in secondary boxes
+                for (const item of textItems) {
+                    if (item === bodyItem) continue
+                    if (item === refItem) {
+                        const refSpanStyle = item.lines?.[0]?.text?.[0]?.style || "font-size: 40px; color: #ffffff;"
+                        const refAlign = item.lines?.[0]?.align || "text-align: center;"
+                        item.lines = refLabel ? [{ align: refAlign, text: [{ value: refLabel, style: refSpanStyle }] }] : []
+                    } else if (item.lines) {
+                        item.lines = item.lines
+                            .map((l) => ({
+                                ...l,
+                                text: (l.text || []).filter((t) => !/\{scripture_[^}]+\}/i.test(t.value || ""))
+                            }))
+                            .filter((l) => l.text.length > 0)
+                    }
+                }
+
+                const settings = { backgroundColor: _template.getSetting("backgroundColor") }
+                setOutput("slide", { id: "temp", tempItems: items, settings })
+
+                const templateBackground = _template.getSetting("backgroundPath")
+                if (templateBackground) {
+                    const currentOutput = getFirstActiveOutput()
+                    if (currentOutput?.out?.background?.path !== templateBackground) {
+                        const currentStyle = get(styles)[currentOutput?.style || ""] || {}
+                        const mediaStyle = getMediaStyle(get(media)[templateBackground], currentStyle)
+                        setOutput("background", { path: templateBackground, loop: true, muted: true, ...mediaStyle })
+                    }
+                }
+                return
+            }
+        }
 
         const fontSize = clean.length > 140 ? 52 : clean.length > 90 ? 60 : 70
         setOutput("slide", {

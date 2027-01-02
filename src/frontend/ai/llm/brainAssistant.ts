@@ -71,11 +71,12 @@ const SCRIPTURE_REPAIR_SCHEMA = {
 
 let lastRepairAt = 0
 let repairInFlight = false
-const SUSPICIOUS_REF_RE = /\b(?:psalm|some|sam|peter|john|romans|luke|mark|matthew|acts|isaiah|proverbs|corinthians|hebrews|james|chapter|verse|ver|1\s*[o0]\s*\d)\b/i
+const SUSPICIOUS_REF_RE =
+    /\b(?:genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|ezra|nehemiah|esther|job|psalm|psalms|some|sam|proverbs|ecclesiastes|isaiah|jeremiah|lamentations|ezekiel|daniel|hosea|joel|amos|jonah|micah|nahum|habakkuk|zephaniah|haggai|zechariah|malachi|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|philemon|hebrews|james|peter|jude|revelation|chapter|verse|ver|1\s*[o0]\s*\d)\b/i
 
 /**
- * Compact L2 Local Brain scripture/text repair for garbled or ambiguous citations
- * (e.g. "psalm 1 0 3 verse 3" or "psalm 1:3 ... bless the lord O my soul" -> "Psalm 103:1").
+ * Compact L2 Brain scripture/text repair for garbled or ambiguous citations
+ * (e.g. "psalm 1 0 3 verse 3", "some 23 verse 1", "Isaiah 29 verse 1 and 12" -> "Isaiah 29:11-12").
  * Runs strictly off the hot path with a 2.5s cooldown & in-flight lock.
  */
 export async function tryBrainScriptureRepair(
@@ -94,10 +95,10 @@ export async function tryBrainScriptureRepair(
     try {
         const res = await llm.request<{ reference?: string; correctedText?: string; confidence?: number }>({
             systemPrompt:
-                "You fix garbled church sermon speech-to-text for Bible references only. Return valid JSON. Use exact Book Chapter:Verse format (e.g. 'Psalm 103:1'). If no Bible reference is clearly present, return confidence 0.",
+                "You repair garbled church sermon speech-to-text for Bible references ONLY. Return valid JSON. Fix ASR homophones and number splits (e.g., 'some 1 0 3 verse 1' -> 'Psalm 103:1', 'Isaiah 29 verse 1 and 12' -> 'Isaiah 29:11-12', 'Ephesians 8 verse 9' is impossible since Ephesians has 6 chapters -> check if another book fits or return confidence 0). Always return exact canonical 'Book Chapter:Verse' (or 'Book Chapter:V1-V2'). If no valid Bible reference is clearly intended, return confidence 0.",
             jsonSchema: SCRIPTURE_REPAIR_SCHEMA,
             temperature: 0.05,
-            maxTokens: 96,
+            maxTokens: 120,
             prompt: `Current slide: ${activeRef || "none"}\nTranscript: ${clean}`
         })
         if (!res || typeof res.confidence !== "number" || res.confidence < 88) return null

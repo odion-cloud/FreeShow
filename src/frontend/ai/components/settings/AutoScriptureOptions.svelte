@@ -7,7 +7,7 @@
     import MaterialTextInput from "../../../components/inputs/MaterialTextInput.svelte"
     import MaterialToggleSwitch from "../../../components/inputs/MaterialToggleSwitch.svelte"
     import { keysToID, sortByName } from "../../../components/helpers/array"
-    import { ai, drawerTabsData, scriptures } from "../../../stores"
+    import { ai, drawerTabsData, scriptures, templates } from "../../../stores"
     import { newToast } from "../../../utils/common"
     import { translateText } from "../../../utils/language"
 
@@ -16,6 +16,16 @@
         value: b.id,
         label: b.name || b.id
     }))
+    $: sortedTemplates = sortByName(keysToID($templates)).map((t) => ({
+        value: t.id,
+        label: t.name || t.id
+    }))
+    $: scriptureTemplateOptions = [{ value: "", label: "Default (Scripture Drawer Template)" }, ...sortedTemplates]
+    $: pointTemplateOptions = [
+        { value: "", label: "Plain Dark Slide (Default)" },
+        { value: "__same_as_scripture__", label: "Same as Scripture Template" },
+        ...sortedTemplates
+    ]
     $: selectedBible = ($ai.bibleId && $scriptures[$ai.bibleId] ? $ai.bibleId : $drawerTabsData?.scripture?.activeSubTab) || bibleOptions[0]?.value || ""
     $: customCommands = ($ai.customVoiceCommands || []) as CustomVoiceCommand[]
 
@@ -99,6 +109,8 @@
 {#if bibleOptions.length > 0}
     <MaterialDropdown label="Bible Version" options={bibleOptions} value={selectedBible} on:change={(e) => selectBible(e.detail)} />
 {/if}
+<MaterialDropdown label="Scripture Presentation Template" options={scriptureTemplateOptions} value={$ai.scriptureTemplateId || ""} on:change={(e) => updateRoot("scriptureTemplateId", e.detail)} />
+<MaterialDropdown label="Sermon Point Presentation Template" options={pointTemplateOptions} value={$ai.pointTemplateId || ""} on:change={(e) => updateRoot("pointTemplateId", e.detail)} />
 <MaterialDropdown label="ai.auto_present" options={confidenceOptions} value={settings.confidence || "ask"} on:change={(e) => updateScripture("confidence", e.detail)} />
 {#if settings.confidence && settings.confidence !== "ask"}
     <MaterialToggleSwitch label="Auto-Present Contextual Commands (Verse 2, Next, Back)" checked={(settings.autoPresentContextual ?? settings.autoPlayContextual) !== false} on:change={(e) => updateScripture("autoPresentContextual", e.detail)} />

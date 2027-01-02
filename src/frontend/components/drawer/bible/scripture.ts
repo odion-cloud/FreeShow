@@ -137,6 +137,7 @@ async function getLocalBible(id: string) {
 
 export interface HeadlessScriptureTarget {
     tabId?: string
+    templateId?: string
     reference: {
         book: number | string
         chapters?: number[]
@@ -357,7 +358,7 @@ export async function playScripture(overrideTarget?: HeadlessScriptureTarget) {
         return a
     })
 
-    const templateId = getScriptureTemplateId()
+    const templateId = getScriptureTemplateId(overrideTarget?.templateId)
     const _template = new TemplateHelper(templateId)
 
     const outputIsScripture = getFirstActiveOutput()?.out?.slide?.id === "temp"
@@ -369,7 +370,8 @@ export async function playScripture(overrideTarget?: HeadlessScriptureTarget) {
     }
 
     const attributionString = getMergedAttribution(biblesContent, attributions)
-    const includeCount = 3
+    // Headless/AI live projection preloads prev+next (1 each) instead of 3+3 to avoid 7x slide cloning RAM churn on rapid verses
+    const includeCount = overrideTarget ? 1 : 3
 
     const settings = { backgroundColor: _template.getSetting("backgroundColor") }
 
@@ -391,11 +393,12 @@ export async function playScripture(overrideTarget?: HeadlessScriptureTarget) {
 
     const templateBackground = _template.getSetting("backgroundPath")
 
-    // play template background
+    // play template background (skip re-setting if identical path is already playing to prevent GPU video re-decode RAM spikes)
     if (!templateBackground) return
 
     // get style (for media "fit")
     const currentOutput = getFirstActiveOutput()
+    if (currentOutput?.out?.background?.path === templateBackground) return
     const currentStyle = get(styles)[currentOutput?.style || ""] || {}
 
     const mediaStyle = getMediaStyle(get(media)[templateBackground], currentStyle)
@@ -811,7 +814,7 @@ export function useOldScriptureSystem(templateId: string, _updater: any = null) 
 }
 
 export async function getScriptureSlidesNew(data: any, onlyOne = false, disableReference = false) {
-    const templateId = getScriptureTemplateId()
+    const templateId = getScriptureTemplateId(data?.overrideTarget?.templateId)
     if (useOldScriptureSystem(templateId)) return getScriptureSlides(data, onlyOne, disableReference)
 
     const _template = new TemplateHelper(templateId)
@@ -1224,10 +1227,10 @@ export async function getScriptureSlidesNew(data: any, onlyOne = false, disableR
 }
 
 // DEPRECATED
-export function getScriptureSlides({ biblesContent, selectedChapters, selectedVerses }: { biblesContent: BibleContent[]; selectedChapters: number[]; selectedVerses: (number | string)[][] }, onlyOne = false, disableReference = false) {
+export function getScriptureSlides({ biblesContent, selectedChapters, selectedVerses, overrideTarget }: { biblesContent: BibleContent[]; selectedChapters: number[]; selectedVerses: (number | string)[][]; overrideTarget?: HeadlessScriptureTarget }, onlyOne = false, disableReference = false) {
     const slides: Item[][] = [[]]
 
-    const template = get(templates)[getScriptureTemplateId()]
+    const template = get(templates)[getScriptureTemplateId(overrideTarget?.templateId)]
     const templateItems = clone(template?.items || [])
     const templateTextItems = templateItems.filter((a) => a.lines && !getItemText(a).includes("{"))
     const templateOtherItems = templateItems.filter((a) => (!a.lines && a.type !== "text") || getItemText(a).includes("{"))
@@ -2010,7 +2013,8 @@ function fixHTMLTags(items: Item[]) {
     return items
 }
 
-function getScriptureTemplateId() {
+function getScriptureTemplateId(overrideTemplateId?: string) {
+    if (overrideTemplateId && get(templates)[overrideTemplateId]) return overrideTemplateId
     const scriptureTemplate = get(scriptureSettings).template || "scripture"
 
     const onlyOneNormalOutput = getAllNormalOutputs().length === 1

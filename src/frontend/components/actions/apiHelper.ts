@@ -748,9 +748,11 @@ export async function startScripture(data: API_scripture) {
     const shouldNavigate = data.navigate ?? get(ai)?.navigateOnScripture === true
     if (!shouldNavigate && data.play !== false) {
         const targetTabId = data.id || get(ai)?.bibleId || get(drawerTabsData)?.scripture?.activeSubTab || Object.keys(get(scriptures)).find((id) => !get(scriptures)[id]?.api) || ""
+        const templateId = data.templateId || get(ai)?.scriptureTemplateId || undefined
         if (targetTabId) {
             await playScriptureHeadless({
                 tabId: targetTabId,
+                templateId,
                 reference: { book: ref.book, chapters: [ref.chapter], verses: ref.verses }
             })
             return

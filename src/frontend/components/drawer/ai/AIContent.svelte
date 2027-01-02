@@ -90,7 +90,7 @@
         if (item.suggestion.trigger) {
             item.suggestion.trigger()
         } else if (item.kind === "point") {
-            AiManager.presentSermonPoint(item.suggestion.content)
+            AiManager.presentSermonPoint(item.suggestion.content, item.suggestion.scriptures)
         } else {
             const bibleId = $ai.bibleId
             startScripture(bibleId ? { reference: item.suggestion.content, id: bibleId } : { reference: item.suggestion.content })

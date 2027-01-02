@@ -66,6 +66,12 @@ export interface AiSettings {
 
     // Smart UI, detection & summary notes preferences
     bibleId?: string
+    /** Optional FreeShow template ID used when Smart projects scripture (empty = Scripture Drawer default). */
+    scriptureTemplateId?: string
+    /** Optional FreeShow template ID used when Smart projects sermon points (empty = dark slide, "__same_as_scripture__" = match Scripture template). */
+    pointTemplateId?: string
+    /** Allow active AI Brain to asynchronously repair misheard Bible citations off the live STT hot path. */
+    brainScriptureRepair?: boolean
     detectPoints?: boolean
     verseDisplayMode?: "auto" | "manual"
     autoNotes?: boolean

@@ -307,7 +307,7 @@ export function addAiActivityLog(level: AiLogEntry["level"], source: AiLogEntry[
     const timestamp = now.toTimeString().slice(0, 8)
     const id = `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`
     const maxItemsSetting = get(ai)?.autoFlush?.activityMaxItems
-    const maxItems = typeof maxItemsSetting === "number" ? (maxItemsSetting <= 0 ? 250 : maxItemsSetting) : 80
+    const maxItems = typeof maxItemsSetting === "number" && maxItemsSetting > 0 ? Math.min(maxItemsSetting, 50) : 25
     aiActivityLog.update((entries) => [{ id, timestamp, level, source, message }, ...entries].slice(0, maxItems))
 }
 export const aiLlmStatus: Writable<AiFeatureStatus> = writable({ state: "stopped" })

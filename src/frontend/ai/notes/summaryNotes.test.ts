@@ -358,4 +358,36 @@ describe("summaryNotes textbook formatter", () => {
         }
         expect(isValidLlmNoteDocument(ungroundedEssay, transcript)).toBe(false)
     })
+
+    it("clamps fabricated whole-chapter ranges (Isaiah 29:1-24), upgrades bare scripture headings, and avoids Executive Summary HTML", () => {
+        const transcript =
+            "The word of God speaks to our future. In Isaiah 29 verse 11 and 12 the vision of all is become unto you as the words of a book that is sealed. Also Revelation 1 verse 18, I am he that liveth and was dead. Believe in the things that are and those that shall be."
+
+        const sanitized = sanitizeLlmNoteDocument(
+            {
+                title: "Executive Summary",
+                subtitle: "God's Word speaks prophetically into our present and future.",
+                updatedAt: Date.now(),
+                sourceWords: 60,
+                mode: "llm",
+                sections: [
+                    {
+                        id: "s1",
+                        heading: "Revelation 1:18",
+                        bullets: ["The word contains what we should be doing now."],
+                        paragraphs: ["Believe in the things that are and those that shall be."],
+                        scriptures: ["Isaiah 29:1-24", "Revelation 1:18"]
+                    }
+                ]
+            },
+            transcript
+        )
+
+        expect(sanitized.title).not.toBe("Executive Summary")
+        expect(sanitized.sections[0].heading).not.toBe("Revelation 1:18")
+        expect(sanitized.sections[0].scriptures).not.toContain("Isaiah 29:1-24")
+        expect(sanitized.sections[0].scriptures).toEqual(expect.arrayContaining(["Isaiah 29:11", "Revelation 1:18"]))
+        const html = noteDocumentToHtml(sanitized)
+        expect(html).not.toContain("Executive Summary")
+    })
 })

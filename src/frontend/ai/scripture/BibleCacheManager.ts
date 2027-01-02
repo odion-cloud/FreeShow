@@ -58,7 +58,7 @@ export interface BibleCacheData {
 }
 
 export class BibleCacheManager {
-    private static readonly MAX_CACHED_BIBLES = 2
+    private static readonly MAX_CACHED_BIBLES = 1
     private static caches: Map<string, BibleSearchDetector> = new Map()
     private static rawCaches: Map<string, BibleCacheData> = new Map()
     private static cachePromises: Map<string, Promise<BibleSearchDetector | null>> = new Map()
@@ -356,6 +356,7 @@ export class BibleCacheManager {
                 wordPostings[offset + i] = list[i]
             }
         }
+        tempPostingsMap.clear()
 
         await maybeYield()
 
@@ -378,6 +379,7 @@ export class BibleCacheManager {
                 verseTokens[offset + i] = tokens[i]
             }
         }
+        tempVerseTokensMap.length = 0
 
         const bookPattern = bookNames.map((b) => b.replace(/\s+/g, "\\s+")).join("|")
         const refRegex = new RegExp(`\\b((?:(?:[1-3]|${ORDINAL_PREFIX_PATTERN})\\s+)?(?:${bookPattern}))\\b\\s*(?:${CHAPTER_PATTERN})?\\s*(\\d+)(?:[\\s,:.]+(?:${VERSE_PATTERN})?\\s*(\\d+)(?:\\s*[-–—]\\s*(\\d+))?)?`, "iu")

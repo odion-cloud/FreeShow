@@ -95,12 +95,21 @@ export class ChatAction {
             }
             if (!uniqueInitial.length) return null
 
+            const aiCfg = get(ai)
+            const rawPointTpl = aiCfg?.pointTemplateId || ""
+            const resolvedPointTpl =
+                rawPointTpl === "__same_as_scripture__"
+                    ? aiCfg?.scriptureTemplateId || ""
+                    : rawPointTpl
+            const validPointTpl = resolvedPointTpl && get(templates)[resolvedPointTpl] ? resolvedPointTpl : undefined
+
             const createdId = this.handle({
                 type: "CREATE_SHOW",
                 data: {
                     name: cleanName,
                     category: "Sermon Notes",
                     navigate: false,
+                    ...(validPointTpl ? { template: validPointTpl } : {}),
                     slides: uniqueInitial.map((p, idx) => ({
                         group: p.scriptures?.length ? `Point ${idx + 1} (${p.scriptures[0]})` : `Point ${idx + 1}`,
                         lines: p.scriptures?.length ? [p.text, p.scriptures.join(" • ")] : [p.text]
@@ -352,6 +361,9 @@ export class ChatAction {
             const layoutId = uid()
             const showObj = new ShowObj(false, categoryId, layoutId, Date.now(), true)
             showObj.name = showName
+            if (action.data?.template) {
+                showObj.settings.template = action.data.template
+            }
 
             const slideSpecs = action.data?.slides?.length
                 ? action.data.slides

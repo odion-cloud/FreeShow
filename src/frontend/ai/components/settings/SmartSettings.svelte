@@ -75,7 +75,6 @@
     $: autoFlush = ($ai.autoFlush || {}) as AiPanelFlushSettings
     $: transcriptMaxWords = typeof autoFlush.transcriptMaxWords === "number" ? autoFlush.transcriptMaxWords : 200
     $: queueMaxAgeSec = typeof autoFlush.queueMaxAgeSec === "number" ? autoFlush.queueMaxAgeSec : 300
-    $: activityMaxItems = typeof autoFlush.activityMaxItems === "number" ? autoFlush.activityMaxItems : 80
     $: notesMaxSections = typeof autoFlush.notesMaxSections === "number" ? autoFlush.notesMaxSections : 0
 
     const transcriptFlushOptions = [
@@ -91,12 +90,6 @@
         { value: 300, label: "After 5 minutes (Recommended)" },
         { value: 900, label: "After 15 minutes" },
         { value: 0, label: "Never (Manual clear only)" }
-    ]
-    const activityFlushOptions = [
-        { value: 40, label: "Keep last 40 entries" },
-        { value: 80, label: "Keep last 80 entries (Recommended)" },
-        { value: 150, label: "Keep last 150 entries" },
-        { value: 0, label: "Up to 250 entries (Manual clear)" }
     ]
     const notesFlushOptions = [
         { value: 0, label: "Keep full sermon outline (Default)" },
@@ -687,9 +680,10 @@
     <AutoScriptureOptions />
 
     <Title label="Summary Notes & Local Brain" icon="notes" />
-    <MaterialToggleSwitch label="Enable AI Brain (Local / Cloud LLM)" checked={brainEnabled} on:change={(e) => toggleBrainEnabled(e.detail)} />
+    <MaterialToggleSwitch label="Enable AI Brain (Kilo Free / Local / Cloud LLM)" checked={brainEnabled} on:change={(e) => toggleBrainEnabled(e.detail)} />
     {#if brainEnabled}
         <LlmOptions />
+        <MaterialToggleSwitch label="Brain Scripture Repair (Fix Misheard Bible Refs)" checked={$ai.brainScriptureRepair !== false} on:change={(e) => updateRoot("brainScriptureRepair", e.detail)} />
     {/if}
     <MaterialToggleSwitch label="Auto-Update Summary Notes Live" checked={$ai.autoNotes !== false} on:change={(e) => updateRoot("autoNotes", e.detail)} />
 
@@ -790,7 +784,6 @@
 
             <MaterialDropdown label="Live Transcript Auto-Flush (Notes keep full archive)" options={transcriptFlushOptions} value={transcriptMaxWords} on:change={(e) => updateAutoFlush("transcriptMaxWords", Number(e.detail))} />
             <MaterialDropdown label="Detection Queue Auto-Flush" options={queueFlushOptions} value={queueMaxAgeSec} on:change={(e) => updateAutoFlush("queueMaxAgeSec", Number(e.detail))} />
-            <MaterialDropdown label="Activity Timeline Cap" options={activityFlushOptions} value={activityMaxItems} on:change={(e) => updateAutoFlush("activityMaxItems", Number(e.detail))} />
             <MaterialDropdown label="Summary Notes Section Cap" options={notesFlushOptions} value={notesMaxSections} on:change={(e) => updateAutoFlush("notesMaxSections", Number(e.detail))} />
             {#if recordMicrophone}
                 <MaterialToggleSwitch label="Ignore Laptop Speaker Bleed on Mic (Echo Cancellation)" checked={ignoreInternalAudio} on:change={(e) => updateStt("ignoreInternalAudio", e.detail)} />

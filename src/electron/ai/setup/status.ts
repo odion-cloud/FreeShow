@@ -4,7 +4,7 @@ import { getAiKey } from "./aiKeys"
 import { LocalModelManager } from "./LocalModelManager"
 import { STT_MODEL_REGISTRY } from "./models/sttModelRegistry"
 
-async function checkConnectionStatus(providerId: "local_llama" | "ollama" | "anthropic" | "openai" | "google", key: string, modelId: string): Promise<EngineStatus> {
+async function checkConnectionStatus(providerId: "kilo" | "local_llama" | "ollama" | "anthropic" | "openai" | "google", key: string, modelId: string): Promise<EngineStatus> {
     try {
         const provider = getLLMProvider(providerId)
         if (!provider) return { ready: false, error: `Provider ${providerId} unavailable` }
@@ -43,6 +43,10 @@ export async function aiGetModelStatus(data?: { engineId?: string; modelId?: str
             const key = getAiKey(c.keyId)
             status[c.engineId] = key ? { ready: true } : { ready: false, error: `Enter your ${c.label} API key in Settings → Smart → Configuration` }
         }
+    }
+
+    if (!id || id === "kilo") {
+        status.kilo = await checkConnectionStatus("kilo", getAiKey("kilo") || "", modelId)
     }
 
     if (!id || id === "local_llama") {

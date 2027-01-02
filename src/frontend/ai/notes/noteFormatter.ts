@@ -555,7 +555,7 @@ export function noteDocumentToHtml(doc: SummaryNoteDocument): string {
         parts.push(`<p>${metaPieces.join(" ")}</p>`)
     }
     if (doc.subtitle) {
-        parts.push(`<h2>Executive Summary</h2><p>${escapeHtml(doc.subtitle)}</p>`)
+        parts.push(`<p><em>${escapeHtml(doc.subtitle)}</em></p>`)
     }
     for (const sec of doc.sections) {
         const hasRefsInHeading = sec.scriptures?.some((r) => sec.heading.toLowerCase().includes(r.toLowerCase()))
@@ -681,23 +681,59 @@ function scriptureChapterKey(ref: string): string {
     return ref.toLowerCase().replace(/:\d+(?:-\d+)?$/, "").trim()
 }
 
+const GENERIC_SECTION_HEADING_RE = /^(?:\d+\.\s*)?(?:executive\s+summary|summary|introduction|overview|conclusion|key\s+point|main\s+point|point\s+\d+|section\s+\d+)$/i
+const BARE_SCRIPTURE_HEADING_RE = /^(?:\d+\.\s*)?(?:[1-3]\s+)?[A-Za-z]+(?:\s+of\s+[A-Za-z]+)?\s+\d{1,3}\s*:\s*\d{1,3}(?:\s*[-–—]\s*\d{1,3})?$/i
+
 export function sanitizeLlmNoteDocument(doc: SummaryNoteDocument, transcriptText?: string): SummaryNoteDocument {
     const hasTranscript = typeof transcriptText === "string" && transcriptText.trim().length > 0
     const allowedRefs = hasTranscript
         ? normalizeScriptureList([transcriptText!, ...detectBiblicalParablesInSentence(transcriptText!)])
         : []
     const allowedChapters = new Set(allowedRefs.map(scriptureChapterKey))
+    const allowedByChapter = new Map<string, string[]>()
+    for (const ref of allowedRefs) {
+        const ch = scriptureChapterKey(ref)
+        const list = allowedByChapter.get(ch) || []
+        list.push(ref)
+        allowedByChapter.set(ch, list)
+    }
 
     const filterGroundedScriptures = (refs: string[]): string[] => {
         if (!hasTranscript) return refs
-        return refs.filter((ref) => allowedChapters.has(scriptureChapterKey(ref)))
+        const out: string[] = []
+        const seen = new Set<string>()
+        const pushUnique = (r: string) => {
+            const k = r.toLowerCase()
+            if (!seen.has(k)) {
+                seen.add(k)
+                out.push(r)
+            }
+        }
+        for (const ref of refs) {
+            const chKey = scriptureChapterKey(ref)
+            if (!allowedChapters.has(chKey)) continue
+            // Reject fabricated whole-chapter ranges like "Isaiah 29:1-24" when transcript only cited specific verses
+            const rangeMatch = ref.match(/:(\d+)\s*[-–—]\s*(\d+)$/)
+            if (rangeMatch) {
+                const vStart = Number(rangeMatch[1])
+                const vEnd = Number(rangeMatch[2])
+                const chapterAllowed = allowedByChapter.get(chKey) || []
+                const exactSpoken = chapterAllowed.some((a) => a.toLowerCase() === ref.toLowerCase())
+                if (!exactSpoken && vEnd - vStart >= 5) {
+                    chapterAllowed.forEach(pushUnique)
+                    continue
+                }
+            }
+            pushUnique(ref)
+        }
+        return out
     }
 
     const anchorRaw = doc.anchorScripture ? extractScriptureCitations(doc.anchorScripture) : []
     const anchorGrounded = filterGroundedScriptures(anchorRaw)
     const anchorScripture = anchorGrounded.length ? anchorGrounded[0] : undefined
 
-    const sections = (doc.sections || []).map((s) => {
+    const sections = (doc.sections || []).map((s, idx) => {
         const seenPara = new Set<string>()
         const paragraphs: string[] = []
         for (const rawP of s.paragraphs || []) {
@@ -731,8 +767,16 @@ export function sanitizeLlmNoteDocument(doc: SummaryNoteDocument, transcriptText
             ])
         )
 
+        let heading = (s.heading || "").trim()
+        if (!heading || GENERIC_SECTION_HEADING_RE.test(heading) || BARE_SCRIPTURE_HEADING_RE.test(heading)) {
+            const candidateSource = s.subheading || bullets[0] || paragraphs[0] || ""
+            const derived = cleanHeadingSnippet(candidateSource, 7)
+            heading = derived ? `${idx + 1}. ${derived}` : `Teaching Point ${idx + 1}`
+        }
+
         return {
             ...s,
+            heading,
             paragraphs,
             bullets: bullets.length ? bullets : undefined,
             scriptures: scriptures.length ? scriptures : undefined
@@ -792,8 +836,15 @@ export function sanitizeLlmNoteDocument(doc: SummaryNoteDocument, transcriptText
         })
         .filter((p): p is { text: string; scriptures: string[] | undefined } => Boolean(p))
 
+    let finalTitle = (doc.title || "").trim()
+    if (!finalTitle || GENERIC_SECTION_HEADING_RE.test(finalTitle) || /^sermon\s+study\s+notes$/i.test(finalTitle)) {
+        const fallbackTitle = cleanHeadingSnippet(doc.subtitle || sections[0]?.heading?.replace(/^\d+\.\s*/, "") || "", 8)
+        finalTitle = fallbackTitle || "Sermon Study Notes"
+    }
+
     return {
         ...doc,
+        title: finalTitle,
         anchorScripture,
         sections,
         points: points.length ? points : undefined

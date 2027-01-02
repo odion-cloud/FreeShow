@@ -1,101 +1,217 @@
 <script lang="ts">
-    import { onMount } from "svelte"
-    import { fade } from "svelte/transition"
-    import type { AiLogEntry } from "../../../stores"
-    import { aiActivityLog } from "../../../stores"
-    import { aiRealtimeClient } from "../../../ai/realtimeSocket"
-    import { newToast } from "../../../utils/common"
+    import type { AIProviderId } from "../../../../types/ai/Ai"
+    import { Main } from "../../../../types/IPC/Main"
+    import { requestMain } from "../../../IPC/main"
+    import { activePage, ai, drawerTabsData, scriptures, settingsTab, templates } from "../../../stores"
+    import { resetLocalBrainAvailability } from "../../../ai/llm/llmManager"
+    import { llmSession } from "../../../ai/llm/llmSession"
+    import { keysToID, sortByName } from "../../helpers/array"
     import Icon from "../../helpers/Icon.svelte"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
+    import MaterialDropdown from "../../inputs/MaterialDropdown.svelte"
+    import MaterialToggleSwitch from "../../inputs/MaterialToggleSwitch.svelte"
 
-    onMount(() => {
-        void aiRealtimeClient.connect()
-    })
+    $: bibleOptions = sortByName(keysToID($scriptures)).map((b) => ({
+        value: b.id,
+        label: b.name || b.id
+    }))
+    $: selectedBible = ($ai.bibleId && $scriptures[$ai.bibleId] ? $ai.bibleId : $drawerTabsData?.scripture?.activeSubTab) || bibleOptions[0]?.value || ""
 
-    const COLOR_MAP: Record<AiLogEntry["source"] | AiLogEntry["level"], string> = {
-        error: "#ff453a",
-        warn: "#ff9500",
-        scripture: "#3aa9ff",
-        brain: "#34c759",
-        stt: "var(--secondary)",
-        system: "var(--text)",
-        info: "var(--secondary)"
+    $: sortedTemplates = sortByName(keysToID($templates)).map((t) => ({
+        value: t.id,
+        label: t.name || t.id
+    }))
+    $: scriptureTemplateOptions = [{ value: "", label: "Default (Scripture Drawer)" }, ...sortedTemplates]
+    $: pointTemplateOptions = [
+        { value: "", label: "Plain Dark Slide" },
+        { value: "__same_as_scripture__", label: "Same as Scripture Template" },
+        ...sortedTemplates
+    ]
+
+    const brainProviderOptions = [
+        { value: "none", label: "Off (0 MB RAM)" },
+        { value: "kilo", label: "Kilo Free (No Key · 0 MB RAM)" },
+        { value: "local_llama", label: "Local Tiny Brain (Offline GGUF)" },
+        { value: "openai_compat", label: "Local OpenAI-Compatible" },
+        { value: "ollama", label: "Local Ollama" },
+        { value: "google", label: "Google Gemini" },
+        { value: "openai", label: "OpenAI" },
+        { value: "anthropic", label: "Anthropic Claude" }
+    ]
+
+    $: brainProvider = ($ai.llm?.provider || "none") as AIProviderId | "none"
+    $: brainModel = $ai.llm?.model || ""
+
+    let modelOptions: Array<{ value: string; label: string }> = []
+    let loadedForProvider = ""
+
+    $: if (brainProvider !== loadedForProvider) {
+        loadedForProvider = brainProvider
+        void loadModels(brainProvider)
     }
 
-    function entryColor(entry: AiLogEntry): string {
-        if (entry.level === "error") return COLOR_MAP.error
-        if (entry.level === "warn") return COLOR_MAP.warn
-        return COLOR_MAP[entry.source] || COLOR_MAP.system
-    }
-    function clearTimeline() {
-        aiActivityLog.set([])
+    async function loadModels(provider: AIProviderId | "none") {
+        if (!provider || provider === "none") {
+            modelOptions = []
+            return
+        }
+        try {
+            const list = await requestMain(Main.AI_GET_MODELS, { providerId: provider })
+            modelOptions = Array.isArray(list) ? list.map((m: any) => ({ value: m.id, label: m.name || m.id })) : []
+        } catch {
+            modelOptions = []
+        }
     }
 
-    async function copyTimeline() {
-        if (!$aiActivityLog.length) return
-        const text = $aiActivityLog.map((act) => `[${act.timestamp}] [${act.source.toUpperCase()}] ${act.message}`).join("\n")
-        await navigator.clipboard.writeText(text)
-        newToast("Activity Timeline copied to clipboard")
+    function updateRoot(key: string, value: any) {
+        ai.update((a) => ({ ...a, [key]: value }))
+    }
+
+    function selectBible(bibleId: string) {
+        updateRoot("bibleId", bibleId)
+        drawerTabsData.update((d) => {
+            if (!d.scripture) d.scripture = { enabled: true, activeSubTab: bibleId }
+            else d.scripture.activeSubTab = bibleId
+            return d
+        })
+    }
+
+    function setBrainProvider(provider: string) {
+        resetLocalBrainAvailability()
+        ai.update((a) => ({
+            ...a,
+            llm: { ...(a.llm || {}), provider, model: provider === "kilo" ? "kilo-auto/free" : "" }
+        }))
+        if (provider !== "local_llama") {
+            void requestMain(Main.AI_SETUP, { action: "stop_brain", engineId: provider }).catch(() => {})
+        }
+        void llmSession.refreshConfig()
+    }
+
+    function setBrainModel(model: string) {
+        resetLocalBrainAvailability()
+        ai.update((a) => ({
+            ...a,
+            llm: { ...(a.llm || {}), model }
+        }))
+        if (brainProvider === "local_llama") {
+            void requestMain(Main.AI_SETUP, { action: "stop_brain", engineId: model }).catch(() => {})
+        }
+        void llmSession.refreshConfig()
+    }
+
+    function openSmartSettings() {
+        settingsTab.set("ai")
+        activePage.set("settings")
     }
 </script>
 
-<div class="ai-tabs-view" in:fade={{ duration: 200 }}>
-    <header class="info-header">
+<div class="smart-controls-view">
+    <header class="panel-header">
         <div class="header-content">
-            <Icon id="list_alt" size={1.05} />
-            <span class="view-title">Activity Timeline</span>
+            <Icon id="options" size={1.0} />
+            <span class="view-title">Smart Controls</span>
         </div>
-
         <div class="header-actions-row">
-            <MaterialButton icon="copy" style="border-radius: 0;" title="Copy activity timeline" disabled={$aiActivityLog.length === 0} on:click={copyTimeline} />
-            <MaterialButton icon="delete" style="border-radius: 0;" title="Clear activity timeline" disabled={$aiActivityLog.length === 0} on:click={clearTimeline} />
+            <MaterialButton icon="settings" style="border-radius: 0;" title="Open Smart Settings" on:click={openSmartSettings} />
         </div>
     </header>
 
-    <div class="log-scroll">
-        {#if $aiActivityLog.length === 0}
-            <div class="log-desc" style="padding: 12px 4px; opacity: 0.6;">
-                Live voice recognition, scripture detection, and summary note events will appear here.
-            </div>
-        {:else}
-            <div class="timeline-container">
-                {#each $aiActivityLog as act (act.id)}
-                    <div class="log-item" style="--base-color: {entryColor(act)};">
-                        <div class="timeline-track">
-                            <div class="timeline-dot"></div>
-                            <div class="timeline-line"></div>
-                        </div>
+    <div class="controls-scroll">
+        <section class="control-group">
+            <div class="group-label">Presentation Templates</div>
 
-                        <div class="log-content">
-                            <div class="log-header">
-                                <span class="log-title">{act.source.toUpperCase()}</span>
-                                <div class="log-meta">
-                                    <span class="log-type">{act.level}</span>
-                                    <span class="log-time">{act.timestamp}</span>
-                                </div>
-                            </div>
-                            <span class="log-desc">{act.message}</span>
-                        </div>
-                    </div>
-                {/each}
-            </div>
-        {/if}
+            {#if bibleOptions.length > 0}
+                <MaterialDropdown label="Bible Version" options={bibleOptions} value={selectedBible} on:change={(e) => selectBible(e.detail)} />
+            {/if}
+
+            <MaterialDropdown
+                label="Scripture Template"
+                options={scriptureTemplateOptions}
+                value={$ai.scriptureTemplateId || ""}
+                on:change={(e) => updateRoot("scriptureTemplateId", e.detail)}
+            />
+
+            <MaterialDropdown
+                label="Sermon Point Template"
+                options={pointTemplateOptions}
+                value={$ai.pointTemplateId || ""}
+                on:change={(e) => updateRoot("pointTemplateId", e.detail)}
+            />
+        </section>
+
+        <section class="control-group">
+            <div class="group-label">AI Brain</div>
+
+            <MaterialDropdown
+                label="Brain Engine"
+                options={brainProviderOptions}
+                value={brainProvider}
+                on:change={(e) => setBrainProvider(e.detail)}
+            />
+
+            {#if brainProvider !== "none" && modelOptions.length > 0}
+                <MaterialDropdown
+                    label="Brain Model"
+                    options={modelOptions}
+                    value={brainModel || modelOptions[0]?.value || ""}
+                    on:change={(e) => setBrainModel(e.detail)}
+                />
+            {/if}
+
+            {#if brainProvider !== "none"}
+                <MaterialToggleSwitch
+                    label="Repair Misheard Scriptures"
+                    checked={$ai.brainScriptureRepair !== false}
+                    on:change={(e) => updateRoot("brainScriptureRepair", e.detail)}
+                />
+            {/if}
+        </section>
+
+        <section class="control-group">
+            <div class="group-label">Quick Toggles</div>
+
+            <MaterialToggleSwitch
+                label="Auto-Update Summary Notes"
+                checked={$ai.autoNotes !== false}
+                on:change={(e) => updateRoot("autoNotes", e.detail)}
+            />
+
+            <MaterialToggleSwitch
+                label="Detect Sermon Points"
+                checked={$ai.detectPoints !== false}
+                on:change={(e) => updateRoot("detectPoints", e.detail)}
+            />
+
+            <MaterialToggleSwitch
+                label="Super Smart Operator"
+                checked={Boolean($ai.superSmart)}
+                on:change={(e) => updateRoot("superSmart", e.detail)}
+            />
+        </section>
     </div>
+
+    <footer class="panel-footer">
+        <MaterialButton variant="outlined" icon="settings" style="width: 100%; min-height: 40px;" on:click={openSmartSettings}>
+            All Smart Settings
+        </MaterialButton>
+    </footer>
 </div>
 
 <style>
-    .ai-tabs-view {
+    .smart-controls-view {
         display: flex;
         flex-direction: column;
         height: 100%;
         background-color: var(--primary-darker);
+        min-width: 0;
+        box-sizing: border-box;
     }
 
-    .info-header {
+    .panel-header {
         padding: 0 12px;
         background-color: var(--primary-darkest);
         border-bottom: 1px solid var(--primary-lighter);
-        z-index: 10;
         height: 40px;
         display: flex;
         align-items: center;
@@ -107,7 +223,16 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        height: 100%;
+        min-width: 0;
+    }
+
+    .view-title {
+        font-size: 0.9em;
+        font-weight: 600;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .header-actions-row {
@@ -119,140 +244,42 @@
         gap: 4px;
     }
 
-    .view-title {
-        font-size: 0.92em;
-        font-weight: 700;
-        color: var(--text);
-        line-height: normal;
-        white-space: nowrap;
-    }
-
-    /* ---- PREMIUM TIMELINE DESIGN ---- */
-    .log-scroll {
+    .controls-scroll {
         flex: 1;
         overflow-y: auto;
-        padding: 20px 16px;
-        scrollbar-width: none;
-    }
-    .log-scroll::-webkit-scrollbar { display: none; }
-
-    .timeline-container {
+        padding: 10px;
         display: flex;
         flex-direction: column;
+        gap: 14px;
     }
 
-    .log-item {
-        display: flex;
-        align-items: stretch;
-        gap: 16px;
-        position: relative;
-        /* Negative margin pulls the next item up slightly so the timeline connects seamlessly */
-        margin-bottom: -4px; 
-    }
-
-    /* --- THE TRACK & DOT --- */
-    .timeline-track {
+    .control-group {
         display: flex;
         flex-direction: column;
-        align-items: center;
-        width: 12px;
-        flex-shrink: 0;
-        margin-top: 4px; /* Aligns the dot with the first line of text */
-    }
-
-    .timeline-dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background-color: var(--base-color);
-        /* A trick to make the dot look like it's punching through the line */
-        border: 2px solid var(--primary-darker); 
-        box-shadow: 0 0 12px color-mix(in srgb, var(--base-color) 70%, transparent);
-        z-index: 2;
-        transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-    }
-
-    .timeline-line {
-        flex: 1;
-        width: 1px;
-        background: linear-gradient(to bottom, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.03));
-        margin-top: 4px;
-        min-height: 24px; /* Ensures the line exists even if content is short */
-    }
-
-    /* Hide the line on the very last item so it doesn't trail off into nowhere */
-    .log-item:last-child .timeline-line {
-        display: none;
-    }
-
-    /* --- THE CONTENT --- */
-    .log-content {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        padding-bottom: 24px; /* Space between entries */
-        transition: transform 0.25s ease;
-    }
-
-    /* The Micro-Interaction Hover */
-    .log-item:hover .log-content {
-        transform: translateX(4px);
-    }
-
-    .log-item:hover .timeline-dot {
-        transform: scale(1.3);
-    }
-
-    .log-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 12px;
-    }
-
-    .log-title {
-        font-size: 0.95em;
-        font-weight: 600;
-        color: #ffffff;
-        letter-spacing: 0.3px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    /* Grouping time and type together looks incredibly clean */
-    .log-meta {
-        display: flex;
-        align-items: center;
         gap: 8px;
-        flex-shrink: 0;
+        padding-bottom: 12px;
+        border-bottom: 1px solid var(--primary-lighter);
     }
 
-    .log-type {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: 0.6em;
+    .control-group:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+    }
+
+    .group-label {
+        font-size: 0.76em;
         font-weight: 700;
+        letter-spacing: 0.05em;
         text-transform: uppercase;
-        letter-spacing: 0.5px;
-        color: color-mix(in srgb, var(--base-color) 80%, white);
-        background: color-mix(in srgb, var(--base-color) 12%, transparent);
-        padding: 2px 6px;
-        border-radius: 4px;
-        border: 1px solid color-mix(in srgb, var(--base-color) 20%, transparent);
+        color: var(--text);
+        opacity: 0.72;
+        padding: 0 2px;
     }
 
-    .log-time {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: 0.7em;
-        font-weight: 500;
-        color: rgba(255, 255, 255, 0.4);
-    }
-
-    .log-desc {
-        font-size: 0.85em;
-        line-height: 1.5;
-        color: rgba(255, 255, 255, 0.6);
-        max-width: 95%;
+    .panel-footer {
+        padding: 8px 10px;
+        border-top: 1px solid var(--primary-lighter);
+        background-color: var(--primary-darkest);
+        flex-shrink: 0;
     }
 </style>
