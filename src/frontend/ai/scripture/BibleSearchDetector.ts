@@ -217,26 +217,39 @@ export class BibleSearchDetector {
     }
 
     public findStandaloneVerseMatch(cleanInput: string, currentlyOutputted?: string | null): MatchResult | null {
+        // Scope standalone "verse N" strictly to the latest sentence so an older sentence in a rolling overlap
+        // (e.g. "Genesis 3:4. Ephesians 8, verse 9." or "Exodus 8:9. Give me chapter 3.") NEVER bleeds across "."!
+        const sentenceParts = cleanInput
+            .split(/[.!?;\n]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        const latestSentence = sentenceParts[sentenceParts.length - 1] || cleanInput.trim()
+
         const verseRegex = new RegExp(`\\b(?:${VERSE_PATTERN})\\s*(\\d+)(?:\\s*(?:[-–—]|${RANGE_PATTERN})\\s*(\\d+))?\\b`, "giu")
-        const matches = Array.from(cleanInput.matchAll(verseRegex))
-        if (matches.length === 0) return this.findNextVerseCue(cleanInput, currentlyOutputted)
+        const matches = Array.from(latestSentence.matchAll(verseRegex))
+        if (matches.length === 0) return this.findNextVerseCue(latestSentence, currentlyOutputted)
 
         for (let i = matches.length - 1; i >= 0; i--) {
             const match = matches[i]
             const matchIndex = match.index ?? 0
             const matchLength = match[0].length
 
-            if (cleanInput.length - (matchIndex + matchLength) > 80) continue
+            if (latestSentence.length - (matchIndex + matchLength) > 80) continue
 
             const startVerseNum = parseInt(match[1], 10)
             const endVerseNum = match[2] ? parseInt(match[2], 10) : undefined
 
-            const priorText = cleanInput.slice(0, matchIndex)
+            const priorText = latestSentence.slice(0, matchIndex)
             const inlineRef = this.findReferenceMatch(priorText)
             if (!inlineRef) {
+                // If an out-of-bounds book name was spoken in this same sentence ("Ephesians 8, verse 9"), NEVER hijack onto currentlyOutputted!
+                const mentionsAnyBook = this.cacheData.bookNames.some((b) =>
+                    new RegExp(`\\b${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}\\b`, "iu").test(priorText)
+                )
+                if (mentionsAnyBook) continue
                 // Guard standalone "verse N" from commentary ("in verse 3 Paul explains...") unless clause-anchored
                 if (/\b(?:in|from|on|by|about|at|reads?|says?|quoting)\s+$/i.test(priorText)) continue
-                if (!/(?:^|[.!?,;:\n]\s*|\b(?:and|now|then|so|please|let'?s|go\s+to|jump\s+to|turn\s+to|read|open\s+to)\s+)$/i.test(priorText)) continue
+                if (!/(?:^|[.!?,;:\n]\s*|\b(?:and|now|then|so|please|let'?s|go\s+(?:back\s+)?to|jump\s+to|turn\s+to|read|open\s+to|back\s+to)\s+)$/i.test(priorText)) continue
             }
             const targetRef = inlineRef?.content || currentlyOutputted
 

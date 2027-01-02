@@ -1604,4 +1604,58 @@ describe("Psalm 103, verse 1 & Prayer Mode exit", () => {
         })
         expect(commits4).toEqual(["Isaiah 29:1"])
     })
+
+    it("handles Genesis 3:4 -> invalid Ephesians 8:9 -> Exodus 8:9 -> chapter 3 -> verse 2 -> go back to verse 3 cleanly without Genesis 3:9 / Exodus 3:9 / Genesis 3:8", () => {
+        const baseCache = createPhase1TestCache()
+        const seqCache: BibleCacheData = {
+            ...baseCache,
+            referenceIndex: new Map([
+                ...baseCache.referenceIndex.entries(),
+                ["genesis 3", { bookName: "Genesis", chapterNumber: 3, startVerseId: 1300, verseCount: 24 }],
+                ["exodus 3", { bookName: "Exodus", chapterNumber: 3, startVerseId: 1330, verseCount: 22 }],
+                ["exodus 8", { bookName: "Exodus", chapterNumber: 8, startVerseId: 1360, verseCount: 32 }],
+                ["ephesians 6", { bookName: "Ephesians", chapterNumber: 6, startVerseId: 1400, verseCount: 24 }]
+            ]),
+            bookNames: [...baseCache.bookNames, "Genesis", "Exodus", "Ephesians"]
+        }
+        const detector = new BibleSearchDetector(seqCache)
+        const engine = new FastScriptureEngine()
+
+        let current: string | null = null
+        const step = (id: string, text: string) => {
+            const out: FastScriptureDecision[] = []
+            engine.process({
+                rawText: text,
+                utteranceId: id,
+                isFinal: true,
+                currentlyOutputted: current,
+                detector,
+                cacheData: seqCache,
+                onCommit: (d) => {
+                    out.push(d)
+                    current = d.match.content
+                }
+            })
+            return out[0] || null
+        }
+
+        expect(step("u1", "Genesis chapter 3, verse 4.")?.match.content).toBe("Genesis 3:4")
+        expect(step("u2", "Ephesians 8, verse 9.")).toBeNull()
+        // Rolling overlap chunk in BibleSearchDetector must NOT emit Genesis 3:9 from invalid Ephesians 8, verse 9!
+        expect(detector.findStandaloneVerseMatch("Genesis chapter 3, verse 4. Ephesians 8, verse 9.", "Genesis 3:4")).toBeNull()
+
+        expect(step("u3", "Exodus chapter eight, verse nine.")?.match.content).toBe("Exodus 8:9")
+        const ch3 = step("u4", "Give me chapter 3.")
+        expect(ch3?.match.content).toBe("Exodus 3:1")
+        // Rolling overlap after chapter 3 must NOT bleed verse 9 from Exodus 8:9 into Exodus 3:9!
+        expect(detector.findStandaloneVerseMatch("Exodus chapter 8, verse 9. Give me chapter 3.", "Exodus 3:1")).toBeNull()
+
+        const v2 = step("u5", "Verse two.")
+        expect(v2?.match.content).toBe("Exodus 3:2")
+        expect(v2?.match.confidence).toBeGreaterThanOrEqual(95)
+
+        const v3 = step("u6", "Go back to verse 3.")
+        expect(v3?.match.content).toBe("Exodus 3:3")
+        expect(v3?.match.confidence).toBeGreaterThanOrEqual(95)
+    })
 })

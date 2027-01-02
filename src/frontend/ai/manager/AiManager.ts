@@ -175,7 +175,7 @@ export class AiManager {
                 // Paused book callout ("Turn to Acts" + 15s silence): surface in Queue ONLY, never slam 1:1 live!
                 this.addQueueOnlySuggestion({ type: "scripture", content: queuedRef, confidence: 82, scriptureTranslation: targetBible.selectedBibleId })
             },
-            settleMs: 520,
+            settleMs: 320,
             onCommit: (decision) => {
                 if (decision.kind === "custom_command" && decision.customAction) {
                     immediateDecision = decision
@@ -252,7 +252,19 @@ export class AiManager {
         if (!ev?.reference || !get(ai)?.enabled) return
         const targetBible = this.resolveActiveBible()
         if (!targetBible) return
-        const conf = ev.kind === "explicit_ref" || ev.kind === "single_chapter_ref" ? Math.max(96, Number(ev.confidence || 96)) : Number(ev.confidence || 80)
+        const isContextual =
+            ev.kind === "goto_verse" || ev.kind === "goto_chapter" || ev.kind === "next_verse" || ev.kind === "prev_verse"
+        // Guard against stale Rust active_book hijacking a newer book already displayed by TS FastScriptureEngine
+        if (isContextual) {
+            const activeCtx = this.getActiveScriptureContext() || AiManager.liveContent
+            const activeBook = activeCtx?.trim().match(/^(.+?)\s+\d+:\d+/)?.[1]?.toLowerCase()
+            const rustBook = ev.reference.trim().match(/^(.+?)\s+\d+:\d+/)?.[1]?.toLowerCase()
+            if (activeBook && rustBook && activeBook !== rustBook) return
+        }
+        const conf =
+            ev.kind === "explicit_ref" || ev.kind === "single_chapter_ref" || isContextual
+                ? Math.max(96, Number(ev.confidence || 96))
+                : Number(ev.confidence || 80)
         this.newMatch(
             {
                 type: "scripture",
@@ -261,7 +273,7 @@ export class AiManager {
                 scriptureTranslation: targetBible.selectedBibleId,
                 ...(ev.kind === "quote_match" ? { scriptureMatchType: "content" as const } : {})
             },
-            { isContextual: ev.kind === "goto_verse" || ev.kind === "next_verse" || ev.kind === "prev_verse" }
+            { isContextual, bypassCooldown: isContextual }
         )
         this.lastMatch = Date.now()
     }
